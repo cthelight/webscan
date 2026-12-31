@@ -64,12 +64,15 @@ impl SaneButtonSource {
 impl ButtonSource for SaneButtonSource {
     async fn read(&self, device: &str, option: &str) -> Result<ButtonReading> {
         let options = self.scanner.read_options(device).await?;
-        let state = match options.get(option).map(|s| s.trim()) {
+        let state = match options.values.get(option).map(|s| s.trim()) {
             Some("yes") | Some("true") | Some("1") => ButtonState::Pressed,
             Some("no") | Some("false") | Some("0") => ButtonState::Released,
             _ => ButtonState::Unknown,
         };
-        Ok(ButtonReading { state, options })
+        Ok(ButtonReading {
+            state,
+            options: options.values,
+        })
     }
 }
 

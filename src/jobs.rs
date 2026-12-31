@@ -248,7 +248,7 @@ async fn run_scan(
     // Optionally refuse to scan when the feeder appears empty.
     if require_paper && trigger == Trigger::Button {
         if let Ok(opts) = state.scanner.read_options(&device).await {
-            if opts.get("page-loaded").map(|v| v == "no") == Some(true) {
+            if opts.values.get("page-loaded").map(|v| v == "no") == Some(true) {
                 state.store.update(job_id, |j| {
                     j.status = JobStatus::Empty;
                     j.note = Some("no paper detected in feeder".into());

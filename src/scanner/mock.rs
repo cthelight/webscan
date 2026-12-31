@@ -16,7 +16,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::config::ScanConfig;
-use crate::scanner::{Scanner, ScannerDevice, ScannedPages};
+use crate::scanner::{DeviceOptions, OptionConstraint, Scanner, ScannerDevice, ScannedPages};
 
 /// State shared between the mock scanner and the mock button source.
 #[derive(Debug, Default)]
@@ -68,9 +68,9 @@ impl Scanner for MockScanner {
         }])
     }
 
-    async fn read_options(&self, _device: &str) -> Result<HashMap<String, String>> {
-        let mut map = HashMap::new();
-        map.insert(
+    async fn read_options(&self, _device: &str) -> Result<DeviceOptions> {
+        let mut values = HashMap::new();
+        values.insert(
             "scan".into(),
             if self.state.button_pressed.load(Ordering::SeqCst) {
                 "yes"
@@ -79,7 +79,7 @@ impl Scanner for MockScanner {
             }
             .into(),
         );
-        map.insert(
+        values.insert(
             "page-loaded".into(),
             if self.state.paper_loaded.load(Ordering::SeqCst) {
                 "yes"
@@ -88,10 +88,22 @@ impl Scanner for MockScanner {
             }
             .into(),
         );
-        map.insert("source".into(), "ADF Duplex".into());
-        map.insert("mode".into(), "Color".into());
-        map.insert("resolution".into(), "300".into());
-        Ok(map)
+        values.insert("source".into(), "ADF Duplex".into());
+        values.insert("mode".into(), "Color".into());
+        values.insert("resolution".into(), "300".into());
+        // Mirror the ScanSnap iX500's real reported limits so mock mode
+        // exercises the same UI path as hardware.
+        let mut constraints = HashMap::new();
+        constraints.insert(
+            "resolution".into(),
+            OptionConstraint {
+                min: Some(50.0),
+                max: Some(600.0),
+                step: Some(1.0),
+                unit: Some("dpi".into()),
+            },
+        );
+        Ok(DeviceOptions { values, constraints })
     }
 
     async fn scan_batch(

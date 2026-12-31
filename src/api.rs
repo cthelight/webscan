@@ -110,7 +110,11 @@ pub async fn scanner_options(
         .read_options(&device)
         .await
         .map_err(ApiError::internal)?;
-    Ok(Json(json!({ "device": device, "options": options })))
+    Ok(Json(json!({
+        "device": device,
+        "options": options.values,
+        "constraints": options.constraints,
+    })))
 }
 
 pub async fn scan_now(State(state): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {

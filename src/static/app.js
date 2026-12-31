@@ -294,6 +294,31 @@ document.addEventListener("visibilitychange", () => {
 
 // ---------------------------------------------------------------- settings
 
+/* Reflect the device's own resolution limits — parsed from its `scanimage
+   -A` output by the server — in the form: bounds, step and an honest hint.
+   Falls back to generic bounds when the scanner is offline or reports no
+   numeric range. */
+function applyResolutionConstraints(data) {
+  const input = document.querySelector('input[name="scan.resolution"]');
+  if (!input) return;
+  const hint = input.closest("label")?.querySelector(".hint");
+  const c = data?.constraints?.resolution;
+  const hasRange = c && c.min != null && c.max != null;
+  input.min = String(hasRange ? c.min : 50);
+  input.max = String(hasRange ? c.max : 1200);
+  input.step = String(hasRange && c.step != null ? c.step : 1);
+  if (!hint) return;
+  if (!hasRange) {
+    hint.textContent =
+      "Any whole number your scanner accepts — typically 75–600. 300 is ideal for documents; 600 for small print. Higher means bigger PDFs.";
+    return;
+  }
+  const unit = c.unit ? " " + c.unit : "";
+  const stepNote = c.step != null && c.step !== 1 ? ` (in steps of ${c.step})` : "";
+  hint.textContent =
+    `Your scanner accepts ${c.min}–${c.max}${unit}${stepNote}. 300 is ideal for documents; higher means bigger PDFs.`;
+}
+
 /* Set a form field from a config value, preserving values a <select>
    doesn't know about (setting .value to a non-matching string would
    silently blank the field per HTML spec, and the next save would then
@@ -318,17 +343,21 @@ function setField(el, value) {
 }
 
 async function loadSettings() {
-  let cfg, scanners;
+  let cfg, scanners, optInfo;
   try {
-    [cfg, scanners] = await Promise.all([
+    [cfg, scanners, optInfo] = await Promise.all([
       apiFetch("/api/config"),
       apiFetch("/api/scanners"),
+      // Best effort: fails while no scanner is attached; the form then
+      // keeps its generic bounds and hint.
+      apiFetch("/api/scanners/options").catch(() => null),
     ]);
   } catch (e) {
     console.warn("could not load settings", e);
     return false;
   }
   lastConfig = cfg;
+  applyResolutionConstraints(optInfo);
 
   // Populate the device picker: auto-detect + every device the system sees.
   const sel = $("#device-select");

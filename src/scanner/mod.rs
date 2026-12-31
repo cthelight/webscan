@@ -30,17 +30,36 @@ pub struct ScannerDevice {
 /// Result of a batched scan: the per-page image files, in page order.
 pub type ScannedPages = Vec<PathBuf>;
 
+/// Constraints a device reports for one of its numeric options, parsed from
+/// the `scanimage -A` spec — e.g. `50..600dpi (in steps of 1)`.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct OptionConstraint {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub unit: Option<String>,
+}
+
+/// Everything `scanimage -A` tells us about a device: the current value of
+/// every option, plus (for numeric options) the allowed range and step.
+#[derive(Debug, Clone, Default)]
+pub struct DeviceOptions {
+    pub values: HashMap<String, String>,
+    pub constraints: HashMap<String, OptionConstraint>,
+}
+
 #[async_trait]
 pub trait Scanner: Send + Sync {
     /// List available devices.
     async fn list_devices(&self) -> Result<Vec<ScannerDevice>>;
 
-    /// Read the current value of a device's options (parsed from
-    /// `scanimage -A`). Returns a map of option name -> current value.
+    /// Read a device's options (parsed from `scanimage -A`): the current
+    /// value of every option, plus numeric range/step constraints where the
+    /// backend reports them.
     ///
     /// This is used both for hardware sensors (the `scan` button, `page-loaded`,
     /// ...) and for exposing a device's capabilities to the UI.
-    async fn read_options(&self, device: &str) -> Result<HashMap<String, String>>;
+    async fn read_options(&self, device: &str) -> Result<DeviceOptions>;
 
     /// Scan every sheet currently in the feeder into `out_dir`, writing one image
     /// file per page. Returns the page paths in order.
@@ -194,6 +213,120 @@ pub fn parse_all_options(options_output: &str) -> HashMap<String, String> {
     map
 }
 
+/// Parse the allowed-range specs of all options from `scanimage -A` output.
+///
+/// Only numeric ranges are recognised (`50..600dpi (in steps of 1)`);
+/// booleans, enums and free-text options yield no entry. The spec is the
+/// text between the option name and the bracketed current value.
+pub fn parse_all_constraints(options_output: &str) -> HashMap<String, OptionConstraint> {
+    let mut map = HashMap::new();
+    for line in options_output.lines() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("--") {
+            continue;
+        }
+        let after_dashes = &trimmed[2..];
+        let name: String = after_dashes
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        let rest = &after_dashes[name.len()..];
+        if let Some(spec) = spec_before_value(rest) {
+            if let Some(constraint) = parse_range_spec(spec) {
+                map.insert(name, constraint);
+            }
+        }
+    }
+    map
+}
+
+/// The text before the bracketed current value, skipping `[=(...)]` allowed-
+/// values groups (mirrors [`first_current_value`]). `None` when the line has
+/// no current-value bracket — without one we will not guess a range.
+fn spec_before_value(rest: &str) -> Option<&str> {
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'[' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
+                // Skip the `[=(...)]` allowed-values spec.
+                if let Some(close) = rest[i..].find(']') {
+                    i += close + 1;
+                    continue;
+                } else {
+                    return None;
+                }
+            }
+            return Some(&rest[..i]);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Parse a range spec like `50..600dpi (in steps of 1)` or `-100..100
+/// (in steps of 0.5)`. Returns `None` for anything that is not a plain
+/// numeric range — enums (`A|B|C`), booleans, free text.
+fn parse_range_spec(spec: &str) -> Option<OptionConstraint> {
+    let spec = spec.trim();
+
+    // Peel off an optional "(in steps of N)" suffix.
+    let mut step = None;
+    let mut range_part = spec;
+    if let Some(idx) = spec.find("(in steps of") {
+        let after = &spec[idx + "(in steps of".len()..];
+        let digits: String = after
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+            .collect();
+        step = digits.parse::<f64>().ok();
+        range_part = spec[..idx].trim();
+    }
+
+    // "min..max[unit]"
+    let dots = range_part.find("..")?;
+    let (min, _) = leading_number(range_part[..dots].trim())?;
+    let (max, unit) = leading_number(range_part[dots + 2..].trim())?;
+
+    // Whatever trails the maximum must be a unit (letters/%), not junk.
+    let unit = if unit.is_empty() {
+        None
+    } else if unit.chars().all(|c| c.is_ascii_alphabetic() || c == '%') {
+        Some(unit.to_string())
+    } else {
+        return None;
+    };
+
+    Some(OptionConstraint {
+        min: Some(min),
+        max: Some(max),
+        step,
+        unit,
+    })
+}
+
+/// Split a leading number off a string, returning its value and the trimmed
+/// remainder. `None` when the string does not start with a number.
+fn leading_number(s: &str) -> Option<(f64, &str)> {
+    let t = s.trim_start();
+    let end = t
+        .char_indices()
+        .find(|(_, c)| !(c.is_ascii_digit() || *c == '.' || *c == '-'))
+        .map(|(i, _)| i)
+        .unwrap_or(t.len());
+    if end == 0 {
+        return None;
+    }
+    let (num, rest) = t.split_at(end);
+    Some((num.parse().ok()?, rest.trim()))
+}
+
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,4 +372,57 @@ mod tests {
         assert_eq!(map.get("mode").map(|s| s.as_str()), Some("Color"));
         assert_eq!(map.get("scan").map(|s| s.as_str()), Some("no"));
     }
+
+    #[test]
+    fn parses_numeric_range_constraints() {
+        // Real `scanimage -A` line from a Fujitsu ScanSnap iX500.
+        let map = parse_all_constraints("    --resolution 50..600dpi (in steps of 1) [600]\n");
+        let c = map.get("resolution").expect("resolution constraint");
+        assert_eq!(c.min, Some(50.0));
+        assert_eq!(c.max, Some(600.0));
+        assert_eq!(c.step, Some(1.0));
+        assert_eq!(c.unit.as_deref(), Some("dpi"));
+    }
+
+    #[test]
+    fn constraints_ignore_booleans_enums_and_text() {
+        let out = "    --scan[=(yes|no)] [no] [hardware]\n\
+                   --page-loaded[=(yes|no)] [yes] [hardware]\n\
+                   --source Flatbed|ADF Front|ADF Back|ADF Duplex [ADF Front]\n\
+                   --mode Lineart|Gray|Color [Lineart]\n\
+                   --bgcolor[=(Default|White|Black)] [Default]\n";
+        assert!(parse_all_constraints(out).is_empty());
+    }
+
+    #[test]
+    fn constraints_handle_edge_forms() {
+        // No unit, no step.
+        let map = parse_all_constraints("    --threshold 0..100 [50]\n");
+        let c = map.get("threshold").unwrap();
+        assert_eq!(
+            (c.min, c.max, c.step, c.unit.as_deref()),
+            (Some(0.0), Some(100.0), None, None)
+        );
+        // Negative minimum, fractional step.
+        let map = parse_all_constraints("    --brightness -100..100 (in steps of 0.5) [0]\n");
+        let c = map.get("brightness").unwrap();
+        assert_eq!((c.min, c.max, c.step), (Some(-100.0), Some(100.0), Some(0.5)));
+        // No current-value bracket: do not guess.
+        assert!(parse_all_constraints("    --resolution 50..600dpi\n").is_empty());
+        // Junk after the maximum is not a unit.
+        assert!(parse_all_constraints("    --foo 1..2abc def [x]\n").is_empty());
+    }
+
+    #[test]
+    fn realistic_output_yields_only_numeric_ranges() {
+        let out = "    --mode Lineart|Gray|Color [Lineart]\n\
+                   --source ADF Front|ADF Back|ADF Duplex [ADF Front]\n\
+                   --resolution 50..600dpi (in steps of 1) [600]\n\
+                   --scan[=(yes|no)] [no] [hardware]\n\
+                   --page-loaded[=(yes|no)] [yes] [hardware]\n";
+        let map = parse_all_constraints(out);
+        assert_eq!(map.len(), 1);
+        assert!(map.contains_key("resolution"));
+    }
+
 }

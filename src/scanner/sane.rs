@@ -3,7 +3,6 @@
 //! This is what makes WebScan generic — anything with a SANE backend works,
 //! including the Fujitsu `fujitsu` backend used by the ScanSnap iX500.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -14,7 +13,8 @@ use tokio::process::Command;
 
 use crate::config::ScanConfig;
 use crate::scanner::{
-    parse_all_options, parse_device_list, Scanner, ScannerDevice, ScannedPages,
+    parse_all_constraints, parse_all_options, parse_device_list, DeviceOptions, Scanner,
+    ScannerDevice, ScannedPages,
 };
 
 pub struct SaneScanner {
@@ -61,7 +61,7 @@ impl Scanner for SaneScanner {
         Ok(parse_device_list(&stdout))
     }
 
-    async fn read_options(&self, device: &str) -> Result<HashMap<String, String>> {
+    async fn read_options(&self, device: &str) -> Result<DeviceOptions> {
         let output =
             tokio::time::timeout(
                 self.probe_timeout,
@@ -89,7 +89,10 @@ impl Scanner for SaneScanner {
             return Err(anyhow!("reading options for {} failed: {}", device, detail));
         }
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-        Ok(parse_all_options(&stdout))
+        Ok(DeviceOptions {
+            values: parse_all_options(&stdout),
+            constraints: parse_all_constraints(&stdout),
+        })
     }
 
     async fn scan_batch(
