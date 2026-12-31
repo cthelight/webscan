@@ -64,8 +64,10 @@ async fn main() -> Result<()> {
     let cfg = defaults.config.clone();
 
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| EnvFilter::new(&cfg.logging.level)))
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new(&cfg.logging.level)),
+        )
         .with_target(false)
         .init();
 
@@ -76,7 +78,11 @@ async fn main() -> Result<()> {
         let ms = MockState::new();
         let scanner = Arc::new(MockScanner::new(ms.clone(), cfg.mock.pages_per_scan));
         let button = Arc::new(MockButtonSource::new(ms.clone()));
-        (scanner as Arc<dyn scanner::Scanner>, button as Arc<dyn button::ButtonSource>, Some(ms))
+        (
+            scanner as Arc<dyn scanner::Scanner>,
+            button as Arc<dyn button::ButtonSource>,
+            Some(ms),
+        )
     } else {
         let scanner: Arc<dyn scanner::Scanner> =
             Arc::new(SaneScanner::new(cfg.scanner.probe_timeout_secs));
@@ -120,9 +126,9 @@ async fn main() -> Result<()> {
         .with_state(Arc::clone(&state));
 
     let bind = cfg.server.bind.clone();
-    let listener = tokio::net::TcpListener::bind(&bind).await.map_err(|e| {
-        anyhow::anyhow!("failed to bind {bind}: {e}")
-    })?;
+    let listener = tokio::net::TcpListener::bind(&bind)
+        .await
+        .map_err(|e| anyhow::anyhow!("failed to bind {bind}: {e}"))?;
     tracing::info!(%bind, mock, "WebScan listening");
 
     axum::serve(listener, app)
@@ -138,7 +144,10 @@ async fn shutdown_signal() {
     #[cfg(unix)]
     let terminate = async {
         use tokio::signal::unix::{SignalKind, signal};
-        signal(SignalKind::terminate()).expect("install SIGTERM handler").recv().await;
+        signal(SignalKind::terminate())
+            .expect("install SIGTERM handler")
+            .recv()
+            .await;
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();

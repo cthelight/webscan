@@ -3,12 +3,12 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::config::{Config, EnvExport};
 use crate::jobs::{JobCounts, ScanJob, Trigger};
@@ -88,7 +88,11 @@ pub async fn status(State(state): State<Arc<AppState>>) -> Result<Json<Value>, A
 }
 
 pub async fn list_scanners(State(state): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
-    let devices = state.scanner.list_devices().await.map_err(ApiError::internal)?;
+    let devices = state
+        .scanner
+        .list_devices()
+        .await
+        .map_err(ApiError::internal)?;
     Ok(Json(json!({ "devices": devices })))
 }
 
@@ -239,9 +243,7 @@ pub async fn get_config_env(
     Ok(Json(export))
 }
 
-pub async fn simulate_button(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<Value>, ApiError> {
+pub async fn simulate_button(State(state): State<Arc<AppState>>) -> Result<Json<Value>, ApiError> {
     match &state.mock_state {
         Some(mock) => {
             mock.press_button();

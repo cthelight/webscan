@@ -20,6 +20,7 @@ use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct Config {
     pub server: ServerConfig,
     pub scanner: ScannerConfig,
@@ -28,20 +29,6 @@ pub struct Config {
     pub button: ButtonConfig,
     pub mock: MockConfig,
     pub logging: LoggingConfig,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            server: ServerConfig::default(),
-            scanner: ScannerConfig::default(),
-            scan: ScanConfig::default(),
-            output: OutputConfig::default(),
-            button: ButtonConfig::default(),
-            mock: MockConfig::default(),
-            logging: LoggingConfig::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -394,7 +381,10 @@ fn apply_env_overrides(config: &mut Config) -> Result<()> {
     env_str!("WEBSCAN_SCAN_MODE", &mut config.scan.mode);
     env_str!("WEBSCAN_SCAN_SOURCE", &mut config.scan.source);
     env_str!("WEBSCAN_SCAN_FORMAT", &mut config.scan.format);
-    env_str!("WEBSCAN_OUTPUT_TEMPLATE", &mut config.output.filename_template);
+    env_str!(
+        "WEBSCAN_OUTPUT_TEMPLATE",
+        &mut config.output.filename_template
+    );
     env_str!("WEBSCAN_BUTTON_OPTION", &mut config.button.option);
     env_str!("WEBSCAN_LOG_LEVEL", &mut config.logging.level);
 
@@ -406,16 +396,31 @@ fn apply_env_overrides(config: &mut Config) -> Result<()> {
     }
 
     env_num!("WEBSCAN_SCAN_RESOLUTION", &mut config.scan.resolution);
-    env_num!("WEBSCAN_SCAN_TIMEOUT_SECS", &mut config.scanner.scan_timeout_secs);
-    env_num!("WEBSCAN_PROBE_TIMEOUT_SECS", &mut config.scanner.probe_timeout_secs);
+    env_num!(
+        "WEBSCAN_SCAN_TIMEOUT_SECS",
+        &mut config.scanner.scan_timeout_secs
+    );
+    env_num!(
+        "WEBSCAN_PROBE_TIMEOUT_SECS",
+        &mut config.scanner.probe_timeout_secs
+    );
     env_opt_num!("WEBSCAN_SCAN_MAX_PAGES", &mut config.scan.max_pages);
-    env_num!("WEBSCAN_BUTTON_POLL_MS", &mut config.button.poll_interval_ms);
-    env_num!("WEBSCAN_BUTTON_PRESS_DELAY_MS", &mut config.button.press_delay_ms);
+    env_num!(
+        "WEBSCAN_BUTTON_POLL_MS",
+        &mut config.button.poll_interval_ms
+    );
+    env_num!(
+        "WEBSCAN_BUTTON_PRESS_DELAY_MS",
+        &mut config.button.press_delay_ms
+    );
     env_num!("WEBSCAN_BUTTON_DEBOUNCE_MS", &mut config.button.debounce_ms);
     env_num!("WEBSCAN_MOCK_PAGES", &mut config.mock.pages_per_scan);
 
     env_bool!("WEBSCAN_BUTTON_ENABLED", &mut config.button.enabled);
-    env_bool!("WEBSCAN_BUTTON_REQUIRE_PAPER", &mut config.button.require_paper);
+    env_bool!(
+        "WEBSCAN_BUTTON_REQUIRE_PAPER",
+        &mut config.button.require_paper
+    );
     env_bool!("WEBSCAN_OUTPUT_KEEP_PAGES", &mut config.output.keep_pages);
     env_bool!("WEBSCAN_MOCK", &mut config.mock.enabled);
 
@@ -501,27 +506,30 @@ pub fn export_env(current: &Config) -> Result<EnvExport> {
 
     let mut entries = Vec::new();
     for (key, env) in ENV_VARS {
-        if let (Some(value), Some(default)) = (live.get(*key), base.get(*key)) {
-            if value != default {
-                entries.push(EnvExportEntry {
-                    env: (*env).to_string(),
-                    key: (*key).to_string(),
-                    value: to_override_value(value),
-                });
-            }
+        if let (Some(value), Some(default)) = (live.get(*key), base.get(*key))
+            && value != default
+        {
+            entries.push(EnvExportEntry {
+                env: (*env).to_string(),
+                key: (*key).to_string(),
+                value: to_override_value(value),
+            });
         }
     }
 
     let mut defaults_pairs = Vec::new();
     for key in DEFAULTS_ONLY_KEYS {
-        if let (Some(value), Some(default)) = (live.get(*key), base.get(*key)) {
-            if value != default {
-                defaults_pairs.push(format!("{key}={}", to_override_value(value)));
-            }
+        if let (Some(value), Some(default)) = (live.get(*key), base.get(*key))
+            && value != default
+        {
+            defaults_pairs.push(format!("{key}={}", to_override_value(value)));
         }
     }
 
-    let mut lines: Vec<String> = entries.iter().map(|e| format!("{}={}", e.env, e.value)).collect();
+    let mut lines: Vec<String> = entries
+        .iter()
+        .map(|e| format!("{}={}", e.env, e.value))
+        .collect();
     if !defaults_pairs.is_empty() {
         lines.push(format!("WEBSCAN_DEFAULTS={}", defaults_pairs.join(";")));
     }
@@ -603,7 +611,10 @@ mod tests {
         assert_eq!(parse_value("false"), json!(false));
         assert_eq!(parse_value("null"), Value::Null);
         assert_eq!(parse_value("  Color  "), json!("Color"));
-        assert_eq!(parse_value("[--brightness=5, --contrast=2]"), json!(["--brightness=5", "--contrast=2"]));
+        assert_eq!(
+            parse_value("[--brightness=5, --contrast=2]"),
+            json!(["--brightness=5", "--contrast=2"])
+        );
         assert_eq!(parse_value("[1, 2]"), json!([1, 2]));
         assert_eq!(parse_value("[]"), json!([]));
         // Not a number, not an array: stays a string.
@@ -635,8 +646,17 @@ mod tests {
         assert!(seen.contains("scan.resolution"));
 
         // Values may contain '=' (extra args) and commas inside arrays.
-        apply_override(&mut v, "scan.extra_args=[--brightness=5,--contrast=2]", "--set", &mut seen).unwrap();
-        assert_eq!(v["scan"]["extra_args"], json!(["--brightness=5", "--contrast=2"]));
+        apply_override(
+            &mut v,
+            "scan.extra_args=[--brightness=5,--contrast=2]",
+            "--set",
+            &mut seen,
+        )
+        .unwrap();
+        assert_eq!(
+            v["scan"]["extra_args"],
+            json!(["--brightness=5", "--contrast=2"])
+        );
 
         // Malformed entries error with the source named.
         let err = apply_override(&mut v, "scan.resolution", "--set", &mut seen).unwrap_err();
@@ -709,7 +729,10 @@ mod tests {
         assert!(export
             .script
             .contains("WEBSCAN_DEFAULTS=scan.page_width_mm=215.9;scan.extra_args=[--brightness=5];output.pdf_compression=none"));
-        assert!(!export.script.contains("WEBSCAN_SCAN_MODE"), "default-valued keys are not exported");
+        assert!(
+            !export.script.contains("WEBSCAN_SCAN_MODE"),
+            "default-valued keys are not exported"
+        );
     }
 
     #[test]
@@ -723,7 +746,11 @@ mod tests {
             json!(["--brightness=5", "--contrast=2"]),
         ] {
             let rendered = to_override_value(&v);
-            assert_eq!(parse_value(&rendered), v, "round trip failed for {rendered:?}");
+            assert_eq!(
+                parse_value(&rendered),
+                v,
+                "round trip failed for {rendered:?}"
+            );
         }
     }
 
@@ -732,17 +759,27 @@ mod tests {
         // Adding a config key without an env mapping (on either side) fails
         // here instead of silently dropping it from the export.
         let mut leaves = BTreeMap::new();
-        flatten_leaves(&serde_json::to_value(Config::default()).unwrap(), "", &mut leaves);
+        flatten_leaves(
+            &serde_json::to_value(Config::default()).unwrap(),
+            "",
+            &mut leaves,
+        );
         let mapped: BTreeSet<&str> = ENV_VARS
             .iter()
             .map(|(k, _)| *k)
             .chain(DEFAULTS_ONLY_KEYS.iter().copied())
             .collect();
         for key in leaves.keys() {
-            assert!(mapped.contains(key.as_str()), "config key {key:?} has no env mapping");
+            assert!(
+                mapped.contains(key.as_str()),
+                "config key {key:?} has no env mapping"
+            );
         }
         for key in &mapped {
-            assert!(leaves.contains_key(*key), "mapped key {key:?} is not a config key");
+            assert!(
+                leaves.contains_key(*key),
+                "mapped key {key:?} is not a config key"
+            );
         }
         assert_eq!(ENV_VARS.len() + DEFAULTS_ONLY_KEYS.len(), leaves.len());
     }

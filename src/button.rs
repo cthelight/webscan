@@ -93,10 +93,7 @@ impl ButtonSource for MockButtonSource {
         // Consume the pulse so each simulated press fires exactly once.
         let pressed = self.state.button_pressed.swap(false, Ordering::SeqCst);
         let mut options = HashMap::new();
-        options.insert(
-            "scan".into(),
-            if pressed { "yes" } else { "no" }.into(),
-        );
+        options.insert("scan".into(), if pressed { "yes" } else { "no" }.into());
         options.insert(
             "page-loaded".into(),
             if self.state.paper_loaded.load(Ordering::SeqCst) {
@@ -164,8 +161,7 @@ pub async fn run_button_watcher(state: Arc<AppState>) {
                     if let Ok(devs) = state.scanner.list_devices().await {
                         let present = devs.iter().any(|d| d.id == device);
                         if !present && !warned_missing_device {
-                            let available: Vec<&str> =
-                                devs.iter().map(|d| d.id.as_str()).collect();
+                            let available: Vec<&str> = devs.iter().map(|d| d.id.as_str()).collect();
                             tracing::warn!(
                                 configured = %device,
                                 available = ?available,

@@ -8,15 +8,15 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
 
 use crate::config::ScanConfig;
-use crate::scanner::{DeviceOptions, OptionConstraint, Scanner, ScannerDevice, ScannedPages};
+use crate::scanner::{DeviceOptions, OptionConstraint, ScannedPages, Scanner, ScannerDevice};
 
 /// State shared between the mock scanner and the mock button source.
 #[derive(Debug, Default)]
@@ -31,12 +31,11 @@ pub struct MockState {
 
 impl MockState {
     pub fn new() -> Arc<Self> {
-        let state = Arc::new(Self {
+        Arc::new(Self {
             button_pressed: AtomicBool::new(false),
             paper_loaded: AtomicBool::new(true),
             pages_generated: AtomicUsize::new(0),
-        });
-        state
+        })
     }
 
     /// Trigger a virtual button press (a one-shot pulse).

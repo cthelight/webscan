@@ -210,8 +210,17 @@ async fn process_job(state: &Arc<AppState>, job_id: JobId) {
     let press_delay_ms = state.config.read().await.button.press_delay_ms;
     let require_paper = state.config.read().await.button.require_paper;
 
-    match run_scan(state, job_id, job.trigger, &scan_cfg, &output_cfg, &scanner_cfg, press_delay_ms, require_paper)
-        .await
+    match run_scan(
+        state,
+        job_id,
+        job.trigger,
+        &scan_cfg,
+        &output_cfg,
+        &scanner_cfg,
+        press_delay_ms,
+        require_paper,
+    )
+    .await
     {
         Ok(()) => {}
         Err(e) => {
@@ -246,22 +255,25 @@ async fn run_scan(
     }
 
     // Optionally refuse to scan when the feeder appears empty.
-    if require_paper && trigger == Trigger::Button {
-        if let Ok(opts) = state.scanner.read_options(&device).await {
-            if opts.values.get("page-loaded").map(|v| v == "no") == Some(true) {
-                state.store.update(job_id, |j| {
-                    j.status = JobStatus::Empty;
-                    j.note = Some("no paper detected in feeder".into());
-                    j.finished_at = Some(Local::now());
-                });
-                return Ok(());
-            }
-        }
+    if require_paper
+        && trigger == Trigger::Button
+        && let Ok(opts) = state.scanner.read_options(&device).await
+        && opts.values.get("page-loaded").map(|v| v == "no") == Some(true)
+    {
+        state.store.update(job_id, |j| {
+            j.status = JobStatus::Empty;
+            j.note = Some("no paper detected in feeder".into());
+            j.finished_at = Some(Local::now());
+        });
+        return Ok(());
     }
 
     // Where the intermediate page images go.
     let pages_dir = if output_cfg.keep_pages {
-        output_cfg.dir.join("pages").join(format!("job-{job_id:04}"))
+        output_cfg
+            .dir
+            .join("pages")
+            .join(format!("job-{job_id:04}"))
     } else {
         std::env::temp_dir().join(format!("webscan-job-{job_id}"))
     };
@@ -299,13 +311,17 @@ async fn run_scan(
         return Ok(());
     }
 
-    state.store.update(job_id, |j| j.status = JobStatus::Assembling);
+    state
+        .store
+        .update(job_id, |j| j.status = JobStatus::Assembling);
 
     tokio::fs::create_dir_all(&output_cfg.dir)
         .await
         .with_context(|| format!("creating output directory {}", output_cfg.dir.display()))?;
-    let filename =
-        unique_filename(&output_cfg.dir, &generate_filename(&output_cfg.filename_template, job_id));
+    let filename = unique_filename(
+        &output_cfg.dir,
+        &generate_filename(&output_cfg.filename_template, job_id),
+    );
     let out_path = output_cfg.dir.join(&filename);
 
     let dpi = scan_cfg.resolution.max(1) as f32;
@@ -371,10 +387,7 @@ fn unique_filename(dir: &Path, name: &str) -> String {
         return name.to_string();
     }
     let path = Path::new(name);
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("scan");
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("scan");
     let ext = path.extension().and_then(|s| s.to_str());
     for n in 1..=999 {
         let candidate = match ext {
@@ -401,7 +414,13 @@ fn sanitize_filename(name: &str) -> String {
         .unwrap_or_else(|| name.to_string());
     let cleaned: String = base
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
     if cleaned.is_empty() {
         "scan.pdf".to_string()

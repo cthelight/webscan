@@ -152,10 +152,10 @@ pub fn extract_option_value(options_output: &str, option: &str) -> Option<String
         }
         let rest = &after_dashes[name_len..];
         // Ensure the next char is a separator (not part of a longer name).
-        if let Some(next) = rest.chars().next() {
-            if next.is_ascii_alphanumeric() || next == '-' || next == '_' {
-                continue;
-            }
+        if let Some(next) = rest.chars().next()
+            && (next.is_ascii_alphanumeric() || next == '-' || next == '_')
+        {
+            continue;
         }
         if let Some(value) = first_current_value(rest) {
             return Some(value);
@@ -172,11 +172,10 @@ fn first_current_value(rest: &str) -> Option<String> {
             // Skip the `[=(...)]` allowed-values spec.
             if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
                 // Skip to the matching closing bracket.
-                if let Some(close) = rest[i..].find(']') {
+                {
+                    let close = rest[i..].find(']')?;
                     i += close + 1;
                     continue;
-                } else {
-                    return None;
                 }
             }
             // This bracket group is the current value.
@@ -238,10 +237,10 @@ pub fn parse_all_constraints(options_output: &str) -> HashMap<String, OptionCons
             continue;
         }
         let rest = &after_dashes[name.len()..];
-        if let Some(spec) = spec_before_value(rest) {
-            if let Some(constraint) = parse_range_spec(spec) {
-                map.insert(name, constraint);
-            }
+        if let Some(spec) = spec_before_value(rest)
+            && let Some(constraint) = parse_range_spec(spec)
+        {
+            map.insert(name, constraint);
         }
     }
     map
@@ -257,11 +256,10 @@ fn spec_before_value(rest: &str) -> Option<&str> {
         if bytes[i] == b'[' {
             if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
                 // Skip the `[=(...)]` allowed-values spec.
-                if let Some(close) = rest[i..].find(']') {
+                {
+                    let close = rest[i..].find(']')?;
                     i += close + 1;
                     continue;
-                } else {
-                    return None;
                 }
             }
             return Some(&rest[..i]);
@@ -384,9 +382,18 @@ mod tests {
             "    --resolution 50..600dpi (in steps of 1) [600]\n",
             "    --page-loaded[=(yes|no)] [yes] [hardware]\n",
         );
-        assert_eq!(extract_option_value(out, "source").as_deref(), Some("ADF Front"));
-        assert_eq!(extract_option_value(out, "resolution").as_deref(), Some("600"));
-        assert_eq!(extract_option_value(out, "page-loaded").as_deref(), Some("yes"));
+        assert_eq!(
+            extract_option_value(out, "source").as_deref(),
+            Some("ADF Front")
+        );
+        assert_eq!(
+            extract_option_value(out, "resolution").as_deref(),
+            Some("600")
+        );
+        assert_eq!(
+            extract_option_value(out, "page-loaded").as_deref(),
+            Some("yes")
+        );
         assert_eq!(extract_option_value(out, "missing"), None);
     }
 
@@ -431,7 +438,10 @@ mod tests {
         // Negative minimum, fractional step.
         let map = parse_all_constraints("    --brightness -100..100 (in steps of 0.5) [0]\n");
         let c = map.get("brightness").unwrap();
-        assert_eq!((c.min, c.max, c.step), (Some(-100.0), Some(100.0), Some(0.5)));
+        assert_eq!(
+            (c.min, c.max, c.step),
+            (Some(-100.0), Some(100.0), Some(0.5))
+        );
         // No current-value bracket: do not guess.
         assert!(parse_all_constraints("    --resolution 50..600dpi\n").is_empty());
         // Junk after the maximum is not a unit.
@@ -460,7 +470,11 @@ mod tests {
                    --brightness -127..127 [0]\n";
         assert_eq!(
             parse_read_only(out),
-            vec!["cover-open".to_string(), "page-loaded".to_string(), "scan".to_string()]
+            vec![
+                "cover-open".to_string(),
+                "page-loaded".to_string(),
+                "scan".to_string()
+            ]
         );
     }
 

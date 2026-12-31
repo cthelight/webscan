@@ -13,8 +13,8 @@ use tokio::process::Command;
 
 use crate::config::ScanConfig;
 use crate::scanner::{
-    parse_all_constraints, parse_all_options, parse_device_list, parse_read_only, DeviceOptions,
-    Scanner, ScannerDevice, ScannedPages,
+    DeviceOptions, ScannedPages, Scanner, ScannerDevice, parse_all_constraints, parse_all_options,
+    parse_device_list, parse_read_only,
 };
 
 pub struct SaneScanner {
@@ -27,8 +27,7 @@ pub struct SaneScanner {
 
 impl SaneScanner {
     pub fn new(probe_timeout_secs: u64) -> Self {
-        let binary =
-            std::env::var("WEBSCAN_SCANIMAGE").unwrap_or_else(|_| "scanimage".to_string());
+        let binary = std::env::var("WEBSCAN_SCANIMAGE").unwrap_or_else(|_| "scanimage".to_string());
         Self {
             binary,
             probe_timeout: Duration::from_secs(probe_timeout_secs.max(1)),
@@ -62,20 +61,19 @@ impl Scanner for SaneScanner {
     }
 
     async fn read_options(&self, device: &str) -> Result<DeviceOptions> {
-        let output =
-            tokio::time::timeout(
-                self.probe_timeout,
-                self.command().args(["-d", device, "-A"]).output(),
+        let output = tokio::time::timeout(
+            self.probe_timeout,
+            self.command().args(["-d", device, "-A"]).output(),
+        )
+        .await
+        .map_err(|_| {
+            anyhow!(
+                "`scanimage -d {} -A` timed out after {}s",
+                device,
+                self.probe_timeout.as_secs()
             )
-            .await
-            .map_err(|_| {
-                anyhow!(
-                    "`scanimage -d {} -A` timed out after {}s",
-                    device,
-                    self.probe_timeout.as_secs()
-                )
-            })?
-            .with_context(|| format!("failed to spawn `scanimage -d {} -A`", device))?;
+        })?
+        .with_context(|| format!("failed to spawn `scanimage -d {} -A`", device))?;
 
         // Any non-zero exit means the device could not be queried reliably
         // (e.g. it was unplugged), even if something made it to stdout.
@@ -128,9 +126,19 @@ impl Scanner for SaneScanner {
         // transfer error, ...). These take precedence over the end-of-feed
         // keywords below, so "feeder error: USB disconnect" is not mistaken
         // for "the ADF simply ran out".
-        let hard_failure = ["input/output", "i/o error", "usb", "disconnect", "resource", "cannot open", "can't open", "timed out", "jam"]
-            .iter()
-            .any(|k| lower.contains(k));
+        let hard_failure = [
+            "input/output",
+            "i/o error",
+            "usb",
+            "disconnect",
+            "resource",
+            "cannot open",
+            "can't open",
+            "timed out",
+            "jam",
+        ]
+        .iter()
+        .any(|k| lower.contains(k));
         // Backend messages that mean "the feeder is done" rather than a real
         // failure — the ADF emptied or no document was detected. Pages
         // written before that point are the complete result.
@@ -235,7 +243,10 @@ mod tests {
         let args = build_scan_args("fujitsu:ScanSnap iX500:1", &scan, Path::new("/tmp/x"));
         assert!(args.contains(&"-d".to_string()));
         assert!(args.iter().any(|a| a == "fujitsu:ScanSnap iX500:1"));
-        assert!(args.iter().any(|a| a.starts_with("--batch=") && a.contains("page%03d.png")));
+        assert!(
+            args.iter()
+                .any(|a| a.starts_with("--batch=") && a.contains("page%03d.png"))
+        );
         assert!(args.iter().any(|a| a == "--format=png"));
         assert!(args.iter().any(|a| a == "--resolution=300"));
         assert!(args.iter().any(|a| a == "--source=ADF Duplex"));

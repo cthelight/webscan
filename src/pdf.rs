@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 use printpdf::{
-    ImageCompression, ImageOptimizationOptions, Mm, Op, PdfDocument, PdfPage, PdfSaveOptions,
-    PdfParseErrorSeverity, RawImage, XObjectTransform,
+    ImageCompression, ImageOptimizationOptions, Mm, Op, PdfDocument, PdfPage,
+    PdfParseErrorSeverity, PdfSaveOptions, RawImage, XObjectTransform,
 };
 
 /// Build a multi-page PDF at `out_path` from the page images in `pages`
@@ -32,16 +32,10 @@ pub fn assemble_pdf(
     let mut pdf_pages = Vec::with_capacity(pages.len());
 
     for (i, page) in pages.iter().enumerate() {
-        let bytes =
-            std::fs::read(page).with_context(|| format!("reading page image {}", page.display()))?;
-        let image = RawImage::decode_from_bytes(&bytes, &mut warnings).map_err(|e| {
-            anyhow!(
-                "decoding page {} ({}): {}",
-                i + 1,
-                page.display(),
-                e
-            )
-        })?;
+        let bytes = std::fs::read(page)
+            .with_context(|| format!("reading page image {}", page.display()))?;
+        let image = RawImage::decode_from_bytes(&bytes, &mut warnings)
+            .map_err(|e| anyhow!("decoding page {} ({}): {}", i + 1, page.display(), e))?;
 
         let id = doc.add_image(&image);
         // Physical page size = image pixel size at the scan resolution.
@@ -108,6 +102,9 @@ mod tests {
         assert!(matches!(map_compression("JPEG"), ImageCompression::Jpeg));
         assert!(matches!(map_compression("flate"), ImageCompression::Flate));
         assert!(matches!(map_compression("none"), ImageCompression::None));
-        assert!(matches!(map_compression("whatever"), ImageCompression::Auto));
+        assert!(matches!(
+            map_compression("whatever"),
+            ImageCompression::Auto
+        ));
     }
 }

@@ -31,10 +31,7 @@ pub async fn static_handler(OriginalUri(uri): OriginalUri) -> Response {
         Some(file) => {
             let mime = mime_from_path(path);
             let mut headers = header::HeaderMap::new();
-            headers.insert(
-                header::CONTENT_TYPE,
-                header::HeaderValue::from_static(mime),
-            );
+            headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));
             // Assets are content-hashless but embedded; short cache is fine.
             headers.insert(
                 header::CACHE_CONTROL,
