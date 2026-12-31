@@ -447,30 +447,58 @@ $("#btn-scan").addEventListener("click", scanNow);
 $("#btn-simulate").addEventListener("click", simulateButton);
 $("#settings-form").addEventListener("submit", saveSettings);
 
-// Settings collapse — keyboard accessible (role/tabindex/aria in the HTML),
-// open/closed state remembered between visits.
-const settingsToggle = $("#settings-toggle");
-function setSettingsOpen(open) {
-  $("#settings-body").hidden = !open;
-  settingsToggle.classList.toggle("open", open);
-  settingsToggle.setAttribute("aria-expanded", String(open));
-  try {
-    localStorage.setItem("webscan-settings-open", open ? "1" : "0");
-  } catch {}
+// ---------------------------------------------------------------- settings modal
+
+const overlay = $("#settings-overlay");
+let settingsOpener = null; // element to return focus to when the modal closes
+
+function openSettings(opener) {
+  settingsOpener = opener || document.activeElement;
+  overlay.hidden = false;
+  document.body.classList.add("modal-open");
+  $("#btn-settings-close").focus();
 }
-function toggleSettings() {
-  setSettingsOpen($("#settings-body").hidden);
+
+function closeSettings() {
+  overlay.hidden = true;
+  document.body.classList.remove("modal-open");
+  if (settingsOpener && typeof settingsOpener.focus === "function") settingsOpener.focus();
+  settingsOpener = null;
 }
-settingsToggle.addEventListener("click", toggleSettings);
-settingsToggle.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" || e.key === " ") {
+
+// Both the header button and the how-it-works link open the modal.
+document.querySelectorAll(".open-settings").forEach((b) =>
+  b.addEventListener("click", () => openSettings(b)));
+$("#btn-settings-close").addEventListener("click", closeSettings);
+
+// Backdrop click closes — but only when the press *starts* on the backdrop,
+// so a text selection dragged out of the modal doesn't dismiss it.
+overlay.addEventListener("mousedown", (e) => {
+  if (e.target === overlay) closeSettings();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !overlay.hidden) closeSettings();
+});
+
+// Keep Tab cycling inside the dialog while it is open.
+overlay.addEventListener("keydown", (e) => {
+  if (e.key !== "Tab" || overlay.hidden) return;
+  const items = Array.from(
+    overlay.querySelectorAll(
+      'button, input, select, textarea, [tabindex]:not([tabindex="-1"])')
+  ).filter((el) => !el.disabled);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
     e.preventDefault();
-    toggleSettings();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
   }
 });
-try {
-  if (localStorage.getItem("webscan-settings-open") === "1") setSettingsOpen(true);
-} catch {}
 
 refresh();
 setInterval(refresh, 1500);

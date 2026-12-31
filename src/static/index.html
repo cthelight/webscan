@@ -17,12 +17,21 @@
       <span class="dot dot-off" id="scanner-dot"></span>
       <span id="scanner-label" class="muted">connecting…</span>
     </span>
+    <button type="button" id="btn-settings" class="btn open-settings" title="Open settings">⚙ Settings</button>
   </div>
 </header>
 
 <main>
   <!-- Situation banner: explains what is happening and what (if anything) to do -->
   <div id="banner" class="banner" hidden role="status"></div>
+
+  <!-- Orientation: what this page is for, in one line -->
+  <p class="howto">
+    <b>How it works:</b>
+    ① load paper into the feeder → ② press the button on the scanner →
+    ③ download the PDF under “Scan jobs”.
+    Tune any detail in <button type="button" class="linklike open-settings">⚙ Settings</button>.
+  </p>
 
   <!-- Status cards -->
   <section class="cards">
@@ -92,12 +101,20 @@
       </table>
     </div>
   </section>
+</main>
 
-  <!-- Settings -->
-  <section class="panel">
-    <h2 class="collapsible" id="settings-toggle" role="button" tabindex="0"
-        aria-expanded="false" aria-controls="settings-body">⚙ Settings <span class="chev">▸</span></h2>
-    <div id="settings-body" hidden>
+<footer class="muted small">
+  WebScan — load paper, press the button, get one PDF per batch.
+</footer>
+
+<!-- Settings modal: opened from the header button or the how-it-works line -->
+<div id="settings-overlay" class="overlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-head">
+      <h2 id="settings-title">⚙ Settings</h2>
+      <button type="button" id="btn-settings-close" class="btn btn-sm" aria-label="Close settings">✕</button>
+    </div>
+    <div class="modal-body">
       <form id="settings-form">
         <fieldset>
           <legend>Device</legend>
@@ -128,7 +145,7 @@
           </label>
           <label>Scan source
             <input type="text" name="scan.source" placeholder="ADF Duplex">
-            <small class="hint">“ADF Duplex” scans both sides of each sheet, “ADF Front” only one side. Exact names vary by scanner — see the chips in “Live scanner state” above.</small>
+            <small class="hint">“ADF Duplex” scans both sides of each sheet, “ADF Front” only one side. Exact names vary by scanner — see the chips under “Live scanner state” on the dashboard.</small>
           </label>
           <label>Page image format
             <select name="scan.format">
@@ -163,7 +180,7 @@
           <label class="check"><input type="checkbox" name="button.enabled"> Watch for button presses</label>
           <label>Sensor option
             <input type="text" name="button.option" placeholder="scan">
-            <small class="hint">The hardware sensor that reports the button. Fujitsu scanners call it <code>scan</code>; see the chips above for yours.</small>
+            <small class="hint">The hardware sensor that reports the button. Fujitsu scanners call it <code>scan</code>; see the “Hardware sensors” chips on the dashboard for yours.</small>
           </label>
           <label>Poll interval (ms)
             <input type="number" name="button.poll_interval_ms" min="100" step="50">
@@ -211,12 +228,8 @@
         </div>
       </form>
     </div>
-  </section>
-</main>
-
-<footer class="muted small">
-  WebScan — load paper, press the button, get one PDF per batch.
-</footer>
+  </div>
+</div>
 
 <script src="/app.js"></script>
 </body>
