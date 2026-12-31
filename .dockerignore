@@ -1,0 +1,11 @@
+target
+.git
+.gitignore
+Dockerfile
+docker-compose.yml
+.dockerignore
+README.md
+webscan.toml
+webscan.toml.example
+scans
+*.pdf

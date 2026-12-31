@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebScan</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
+</head>
+<body>
+  <header>
+    <h1>📄 WebScan</h1>
+    <div class="header-right">
+      <span id="mock-badge" class="badge badge-mock" hidden>MOCK MODE</span>
+      <span id="scanner-dot" class="dot dot-off" title="scanner status"></span>
+      <span id="scanner-label" class="muted">connecting…</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- Status cards -->
+    <section class="cards">
+      <div class="card">
+        <div class="card-title">Scanner</div>
+        <div class="card-value" id="card-device">—</div>
+        <div class="card-sub" id="card-device-sub"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Button</div>
+        <div class="card-value" id="card-button">—</div>
+        <div class="card-sub" id="card-button-sub"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Feeder</div>
+        <div class="card-value" id="card-paper">—</div>
+        <div class="card-sub" id="card-paper-sub"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Jobs</div>
+        <div class="card-value" id="card-jobs">0</div>
+        <div class="card-sub" id="card-jobs-sub"></div>
+      </div>
+    </section>
+
+    <!-- Actions -->
+    <section class="actions">
+      <button id="btn-scan" class="btn btn-primary">Scan now</button>
+      <button id="btn-simulate" class="btn" hidden>Simulate button press</button>
+      <span id="action-msg" class="muted"></span>
+    </section>
+
+    <!-- Sensors -->
+    <section class="panel">
+      <h2>Sensors</h2>
+      <div id="sensors" class="sensors"><span class="muted">no data yet</span></div>
+    </section>
+
+    <!-- Settings -->
+    <section class="panel">
+      <h2 class="collapsible" id="settings-toggle" role="button" tabindex="0"
+          aria-expanded="false" aria-controls="settings-body">Settings <span class="chev">▸</span></h2>
+      <div id="settings-body" hidden>
+        <form id="settings-form" class="settings-grid">
+          <label>Resolution (dpi)
+            <input type="number" name="scan.resolution" min="50" max="1200" step="1">
+          </label>
+          <label>Mode
+            <select name="scan.mode">
+              <option>Color</option><option>Gray</option>
+              <option>Halftone</option><option>Lineart</option>
+            </select>
+          </label>
+          <label>Source
+            <input type="text" name="scan.source" placeholder="ADF Duplex">
+          </label>
+          <label>Page format
+            <select name="scan.format">
+              <option>png</option><option>jpeg</option><option>tiff</option>
+            </select>
+          </label>
+          <label>Scan timeout (secs)
+            <input type="number" name="scanner.scan_timeout_secs" min="10" step="10">
+          </label>
+          <label>PDF compression
+            <select name="output.pdf_compression">
+              <option value="auto">auto</option><option value="jpeg">jpeg</option>
+              <option value="flate">flate</option><option value="none">none</option>
+            </select>
+          </label>
+          <label class="wide">Filename template
+            <input type="text" name="output.filename_template" placeholder="scan-{timestamp}.pdf">
+          </label>
+          <label class="check"><input type="checkbox" name="output.keep_pages"> Keep page images</label>
+
+          <fieldset class="wide">
+            <legend>Physical button</legend>
+            <label class="check"><input type="checkbox" name="button.enabled"> Watch for button presses</label>
+            <label>Sensor option
+              <input type="text" name="button.option" placeholder="scan">
+            </label>
+            <label>Poll interval (ms)
+              <input type="number" name="button.poll_interval_ms" min="100" step="50">
+            </label>
+            <label>Press delay (ms)
+              <input type="number" name="button.press_delay_ms" min="0" step="100">
+            </label>
+            <label>Debounce (ms)
+              <input type="number" name="button.debounce_ms" min="0" step="100">
+            </label>
+            <label class="check"><input type="checkbox" name="button.require_paper"> Require paper in feeder</label>
+          </fieldset>
+
+          <div class="wide form-actions">
+            <button type="submit" class="btn btn-primary">Save settings</button>
+            <span id="settings-msg" class="muted"></span>
+          </div>
+        </form>
+        <p class="muted small">Output directory: <code id="output-dir">—</code> (set via config file / WEBSCAN_OUTPUT_DIR)</p>
+      </div>
+    </section>
+
+    <!-- Jobs -->
+    <section class="panel">
+      <h2>Scan jobs</h2>
+      <div class="table-wrap">
+        <table id="jobs-table">
+          <thead>
+            <tr><th>#</th><th>Trigger</th><th>Status</th><th>Pages</th><th>Duration</th><th>Created</th><th>Note</th><th></th></tr>
+          </thead>
+          <tbody id="jobs-body">
+            <tr><td colspan="8" class="muted">No jobs yet. Load the feeder and press the scanner button — or use “Scan now”.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="muted small">
+    WebScan — load paper, press the button, get one PDF per batch.
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
