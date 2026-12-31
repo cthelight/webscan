@@ -3,142 +3,215 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>WebScan</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
 </head>
 <body>
-  <header>
-    <h1>📄 WebScan</h1>
-    <div class="header-right">
-      <span id="mock-badge" class="badge badge-mock" hidden>MOCK MODE</span>
-      <span id="scanner-dot" class="dot dot-off" title="scanner status"></span>
+<header>
+  <h1>📄 WebScan</h1>
+  <div class="header-right">
+    <span id="mock-badge" class="badge badge-mock" hidden>MOCK MODE</span>
+    <span class="status-pill" title="scanner connection">
+      <span class="dot dot-off" id="scanner-dot"></span>
       <span id="scanner-label" class="muted">connecting…</span>
+    </span>
+  </div>
+</header>
+
+<main>
+  <!-- Situation banner: explains what is happening and what (if anything) to do -->
+  <div id="banner" class="banner" hidden role="status"></div>
+
+  <!-- Status cards -->
+  <section class="cards">
+    <div class="card">
+      <div class="card-title">Scanner</div>
+      <div class="card-value" id="card-device">—</div>
+      <div class="card-sub" id="card-device-sub"></div>
     </div>
-  </header>
+    <div class="card">
+      <div class="card-title">Physical button</div>
+      <div class="card-value" id="card-button">—</div>
+      <div class="card-sub" id="card-button-sub"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Feeder</div>
+      <div class="card-value" id="card-paper">—</div>
+      <div class="card-sub" id="card-paper-sub"></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Jobs</div>
+      <div class="card-value" id="card-jobs">0</div>
+      <div class="card-sub" id="card-jobs-sub"></div>
+    </div>
+  </section>
 
-  <main>
-    <!-- Status cards -->
-    <section class="cards">
-      <div class="card">
-        <div class="card-title">Scanner</div>
-        <div class="card-value" id="card-device">—</div>
-        <div class="card-sub" id="card-device-sub"></div>
-      </div>
-      <div class="card">
-        <div class="card-title">Button</div>
-        <div class="card-value" id="card-button">—</div>
-        <div class="card-sub" id="card-button-sub"></div>
-      </div>
-      <div class="card">
-        <div class="card-title">Feeder</div>
-        <div class="card-value" id="card-paper">—</div>
-        <div class="card-sub" id="card-paper-sub"></div>
-      </div>
-      <div class="card">
-        <div class="card-title">Jobs</div>
-        <div class="card-value" id="card-jobs">0</div>
-        <div class="card-sub" id="card-jobs-sub"></div>
-      </div>
-    </section>
+  <!-- Actions -->
+  <section class="actions">
+    <button id="btn-scan" class="btn btn-primary">📄 Scan now</button>
+    <button id="btn-simulate" class="btn" hidden>Simulate button press</button>
+    <span class="muted">…or just press the button on the scanner</span>
+    <span id="action-msg" class="msg" role="status"></span>
+  </section>
 
-    <!-- Actions -->
-    <section class="actions">
-      <button id="btn-scan" class="btn btn-primary">Scan now</button>
-      <button id="btn-simulate" class="btn" hidden>Simulate button press</button>
-      <span id="action-msg" class="muted"></span>
-    </section>
+  <!-- Live scanner state -->
+  <section class="panel">
+    <h2>Live scanner state</h2>
+    <div class="sensor-groups">
+      <div class="sensor-group">
+        <h3>Hardware sensors</h3>
+        <div id="sensors-hw" class="sensors"><span class="muted">no data yet</span></div>
+      </div>
+      <div class="sensor-group">
+        <h3>Device settings</h3>
+        <div id="sensors-dev" class="sensors"><span class="muted">no data yet</span></div>
+      </div>
+    </div>
+    <p class="muted small">updated <span id="sensors-updated">—</span></p>
+  </section>
 
-    <!-- Sensors -->
-    <section class="panel">
-      <h2>Sensors</h2>
-      <div id="sensors" class="sensors"><span class="muted">no data yet</span></div>
-    </section>
+  <!-- Jobs -->
+  <section class="panel">
+    <h2>Scan jobs</h2>
+    <div class="table-wrap">
+      <table id="jobs-table">
+        <thead>
+          <tr><th>#</th><th>Trigger</th><th>Status</th><th>Pages</th><th>Duration</th><th>Created</th><th>Note</th><th></th></tr>
+        </thead>
+        <tbody id="jobs-body">
+          <tr><td colspan="8" class="muted">No jobs yet. Load the feeder and press the scanner button — or use “Scan now”.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
 
-    <!-- Settings -->
-    <section class="panel">
-      <h2 class="collapsible" id="settings-toggle" role="button" tabindex="0"
-          aria-expanded="false" aria-controls="settings-body">Settings <span class="chev">▸</span></h2>
-      <div id="settings-body" hidden>
-        <form id="settings-form" class="settings-grid">
+  <!-- Settings -->
+  <section class="panel">
+    <h2 class="collapsible" id="settings-toggle" role="button" tabindex="0"
+        aria-expanded="false" aria-controls="settings-body">⚙ Settings <span class="chev">▸</span></h2>
+    <div id="settings-body" hidden>
+      <form id="settings-form">
+        <fieldset>
+          <legend>Device</legend>
+          <label>Scanner to use
+            <select name="scanner.device" id="device-select">
+              <option value="">Auto-detect (first scanner)</option>
+            </select>
+            <small class="hint">Auto-detect picks the first scanner the system reports. Pin a device only if you have more than one attached.</small>
+          </label>
+          <label>Probe timeout (secs)
+            <input type="number" name="scanner.probe_timeout_secs" disabled>
+            <small class="hint">How long quick device polls may run before being killed. Applied at <b>startup</b> — change via <code>WEBSCAN_PROBE_TIMEOUT_SECS</code> or the config file.</small>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Scanning</legend>
           <label>Resolution (dpi)
             <input type="number" name="scan.resolution" min="50" max="1200" step="1">
+            <small class="hint">300 is ideal for documents; 600 for small print. Higher means bigger PDFs.</small>
           </label>
-          <label>Mode
+          <label>Color mode
             <select name="scan.mode">
               <option>Color</option><option>Gray</option>
               <option>Halftone</option><option>Lineart</option>
             </select>
+            <small class="hint">Lineart = black &amp; white text (smallest files). Your scanner's current value is kept even if it differs.</small>
           </label>
-          <label>Source
+          <label>Scan source
             <input type="text" name="scan.source" placeholder="ADF Duplex">
+            <small class="hint">“ADF Duplex” scans both sides of each sheet, “ADF Front” only one side. Exact names vary by scanner — see the device settings chips above.</small>
           </label>
-          <label>Page format
+          <label>Page image format
             <select name="scan.format">
               <option>png</option><option>jpeg</option><option>tiff</option>
             </select>
+            <small class="hint">Intermediate format per page. PNG is lossless (bigger), JPEG smaller, TIFF depends on your scanner.</small>
+          </label>
+          <label>Max pages per batch
+            <input type="number" name="scan.max_pages" min="1" step="1" data-optional>
+            <small class="hint">Optional safety cap on sheets per press. Leave empty for unlimited.</small>
+          </label>
+          <label>Page width (mm)
+            <input type="number" name="scan.page_width_mm" min="1" step="0.1" data-optional>
+            <small class="hint">Leave empty to let the scanner decide (usual choice).</small>
+          </label>
+          <label>Page height (mm)
+            <input type="number" name="scan.page_height_mm" min="1" step="0.1" data-optional>
+            <small class="hint">Leave empty to let the scanner decide (usual choice).</small>
           </label>
           <label>Scan timeout (secs)
             <input type="number" name="scanner.scan_timeout_secs" min="10" step="10">
+            <small class="hint">A single batch scan is cancelled after this long.</small>
           </label>
-          <label>PDF compression
-            <select name="output.pdf_compression">
-              <option value="auto">auto</option><option value="jpeg">jpeg</option>
-              <option value="flate">flate</option><option value="none">none</option>
-            </select>
+          <label class="span-all">Extra scanimage arguments
+            <input type="text" name="scan.extra_args" placeholder="--brightness=5, --contrast=2" data-csv>
+            <small class="hint">Advanced: raw arguments appended to every scan, comma-separated. Only add ones your scanner's backend supports.</small>
           </label>
-          <label class="wide">Filename template
+        </fieldset>
+
+        <fieldset>
+          <legend>Physical button</legend>
+          <label class="check"><input type="checkbox" name="button.enabled"> Watch for button presses</label>
+          <label>Sensor option
+            <input type="text" name="button.option" placeholder="scan">
+            <small class="hint">The hardware sensor that reports the button. Fujitsu scanners call it <code>scan</code>; see the chips above for yours.</small>
+          </label>
+          <label>Poll interval (ms)
+            <input type="number" name="button.poll_interval_ms" min="100" step="50">
+            <small class="hint">How often the sensor is checked. Lower detects presses faster but talks to the scanner more.</small>
+          </label>
+          <label>Press delay (ms)
+            <input type="number" name="button.press_delay_ms" min="0" step="100">
+            <small class="hint">Wait this long after a press before scanning. Fujitsu units need ~2 s to settle; scanning immediately causes I/O errors.</small>
+          </label>
+          <label>Debounce (ms)
+            <input type="number" name="button.debounce_ms" min="0" step="100">
+            <small class="hint">Ignore further presses within this window after one was accepted, so one press = one PDF.</small>
+          </label>
+          <label class="check"><input type="checkbox" name="button.require_paper"> Require paper in feeder</label>
+          <label class="hint-wide">Uses the <code>page-loaded</code> sensor: presses are ignored when the feeder reports empty.</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Output</legend>
+          <div class="field span-all">Output directory
+            <div class="readonly-field" id="output-dir-display">—</div>
+            <small class="hint">Set at startup via <code>WEBSCAN_OUTPUT_DIR</code> or the container volume.</small>
+          </div>
+          <label class="span-all">Filename template
             <input type="text" name="output.filename_template" placeholder="scan-{timestamp}.pdf">
+            <small class="hint">Placeholders: <code>{timestamp}</code> <code>{date}</code> <code>{time}</code> <code>{id}</code>. If two scans land on the same name, a <code>-1</code>, <code>-2</code>… suffix is added instead of overwriting.</small>
           </label>
           <label class="check"><input type="checkbox" name="output.keep_pages"> Keep page images</label>
+          <label class="hint-wide">Keeps the intermediate per-page images next to the PDF — useful when debugging scan quality.</label>
+          <label>PDF compression
+            <select name="output.pdf_compression">
+              <option value="auto">auto</option>
+              <option value="jpeg">jpeg</option>
+              <option value="flate">flate</option>
+              <option value="none">none</option>
+            </select>
+            <small class="hint">How page images are stored inside the PDF. “auto” picks the best fit; “none” keeps everything uncompressed (biggest files).</small>
+          </label>
+        </fieldset>
 
-          <fieldset class="wide">
-            <legend>Physical button</legend>
-            <label class="check"><input type="checkbox" name="button.enabled"> Watch for button presses</label>
-            <label>Sensor option
-              <input type="text" name="button.option" placeholder="scan">
-            </label>
-            <label>Poll interval (ms)
-              <input type="number" name="button.poll_interval_ms" min="100" step="50">
-            </label>
-            <label>Press delay (ms)
-              <input type="number" name="button.press_delay_ms" min="0" step="100">
-            </label>
-            <label>Debounce (ms)
-              <input type="number" name="button.debounce_ms" min="0" step="100">
-            </label>
-            <label class="check"><input type="checkbox" name="button.require_paper"> Require paper in feeder</label>
-          </fieldset>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">Save settings</button>
+          <span id="settings-msg" class="msg" role="status"></span>
+          <span class="muted small span-note">Everything here applies to the next scan immediately. Server bind, log level and mock settings apply at startup only (config file / environment).</span>
+        </div>
+      </form>
+    </div>
+  </section>
+</main>
 
-          <div class="wide form-actions">
-            <button type="submit" class="btn btn-primary">Save settings</button>
-            <span id="settings-msg" class="muted"></span>
-          </div>
-        </form>
-        <p class="muted small">Output directory: <code id="output-dir">—</code> (set via config file / WEBSCAN_OUTPUT_DIR)</p>
-      </div>
-    </section>
+<footer class="muted small">
+  WebScan — load paper, press the button, get one PDF per batch.
+</footer>
 
-    <!-- Jobs -->
-    <section class="panel">
-      <h2>Scan jobs</h2>
-      <div class="table-wrap">
-        <table id="jobs-table">
-          <thead>
-            <tr><th>#</th><th>Trigger</th><th>Status</th><th>Pages</th><th>Duration</th><th>Created</th><th>Note</th><th></th></tr>
-          </thead>
-          <tbody id="jobs-body">
-            <tr><td colspan="8" class="muted">No jobs yet. Load the feeder and press the scanner button — or use “Scan now”.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <footer class="muted small">
-    WebScan — load paper, press the button, get one PDF per batch.
-  </footer>
-
-  <script src="/app.js"></script>
+<script src="/app.js"></script>
 </body>
 </html>

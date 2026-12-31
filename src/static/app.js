@@ -5,7 +5,17 @@ const $ = (sel) => document.querySelector(sel);
 let configLoaded = false;
 let refreshing = false;
 
-// ---------------------------------------------------------------- rendering
+/* Sensors that describe the physical device state (vs. its configured settings). */
+const HW_SENSORS = ["scan", "page-loaded", "cover-open", "power-save"];
+
+// ---------------------------------------------------------------- helpers
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s); }
 
 function fmtTime(iso) {
   if (!iso) return "—";
@@ -14,6 +24,22 @@ function fmtTime(iso) {
   } catch {
     return iso;
   }
+}
+
+function absTime(iso) {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+}
+
+function relTime(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  const secs = (Date.now() - d.getTime()) / 1000;
+  if (secs < 45) return "just now";
+  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)}h ago`;
+  return d.toLocaleDateString();
 }
 
 function duration(startIso, endIso) {
@@ -25,78 +51,133 @@ function duration(startIso, endIso) {
   return `${Math.floor(secs / 60)}m ${secs % 60}s`;
 }
 
-function renderStatus(s) {
-  // Header
-  $("#mock-badge").hidden = !s.mock;
-  const dot = $("#scanner-dot");
-  dot.className = "dot " + (s.device_busy ? "dot-busy" : s.scanner_online ? "dot-on" : "dot-off");
-  $("#scanner-label").textContent = s.device_busy
-    ? "scanning…"
-    : s.scanner_online
-      ? "online"
-      : "no scanner";
+// ---------------------------------------------------------------- rendering
 
-  // Scanner card
+function renderStatus(s) {
+  // Header pill
+  $("#mock-badge").hidden = !s.mock;
+  const busy = !!s.device_busy;
+  const online = !!s.scanner_online;
+  $("#scanner-dot").className = "dot " + (busy ? "dot-busy" : online ? "dot-on" : "dot-off");
+  $("#scanner-label").textContent = busy
+    ? "scanning…"
+    : online
+      ? "scanner online"
+      : s.mock
+        ? "virtual scanner"
+        : "no scanner";
+
+  // Scanner card — say what the state *means*, not just the state.
   $("#card-device").textContent = s.device || "not detected";
-  $("#card-device-sub").textContent = s.mock
-    ? "virtual scanner"
-    : s.device_busy
-      ? "busy"
-      : "ready";
+  $("#card-device-sub").textContent = busy
+    ? "scan in progress — button watching paused"
+    : online
+      ? "ready — press the button on the scanner"
+      : s.mock
+        ? "virtual scanner"
+        : "offline — reconnecting automatically";
 
   // Button card
   const btn = s.button || {};
-  let buttonVal = "—";
+  let buttonVal;
   if (!btn.enabled) buttonVal = "disabled";
   else if (!btn.watcher_active) buttonVal = "watcher off";
+  else if (!online && !s.mock) buttonVal = "waiting…";
   else if (btn.last_pressed === true) buttonVal = "pressed!";
   else buttonVal = "watching";
   $("#card-button").textContent = buttonVal;
   $("#card-button-sub").textContent = btn.enabled
     ? `sensor “${btn.option}” · last press ${fmtTime(btn.last_press_at)}`
-    : "enable in settings";
+    : "enable it in ⚙ Settings";
 
   // Feeder card
-  const loaded = s.sensors ? s.sensors["page-loaded"] : undefined;
+  const sensors = s.sensors || {};
+  const loaded = sensors["page-loaded"];
+  const coverOpen = sensors["cover-open"] === "yes";
   $("#card-paper").textContent =
     loaded === "yes" ? "paper loaded" : loaded === "no" ? "empty" : "unknown";
-  $("#card-paper-sub").textContent = s.sensors
-    ? `updated ${fmtTime(s.sensors_updated_at)}`
-    : "";
+  const paperSub = $("#card-paper-sub");
+  paperSub.textContent = coverOpen
+    ? "⚠ cover is open — close it before scanning"
+    : `updated ${fmtTime(s.sensors_updated_at)}`;
+  paperSub.classList.toggle("sub-err", coverOpen);
 
-  // Jobs card
+  // Jobs card (the sub-line is finalized in renderJobs, which has the list)
   const j = s.jobs || {};
   $("#card-jobs").textContent = String((j.done || 0) + (j.empty || 0) + (j.failed || 0));
-  const parts = [];
-  if (j.queued) parts.push(`${j.queued} queued`);
-  if (j.scanning) parts.push(`${j.scanning} running`);
-  if (j.failed) parts.push(`${j.failed} failed`);
-  $("#card-jobs-sub").textContent = parts.length ? parts.join(" · ") : "all settled";
 
-  // Sensors grid
-  const sensorsEl = $("#sensors");
-  if (s.sensors && Object.keys(s.sensors).length) {
-    sensorsEl.innerHTML = "";
-    for (const [name, value] of Object.entries(s.sensors).sort()) {
-      const cls = value === "yes" ? "yes" : value === "no" ? "no" : "";
-      const span = document.createElement("span");
-      span.className = "sensor " + cls;
-      span.innerHTML = `${escapeHtml(name)} <b>${escapeHtml(value)}</b>`;
-      sensorsEl.appendChild(span);
-    }
-  } else {
-    sensorsEl.innerHTML = '<span class="muted">no sensor data</span>';
-  }
+  renderSensors(s);
+  updateBanner(s);
 
-  $("#output-dir").textContent = s.output_dir || "—";
+  const od = $("#output-dir-display");
+  if (od) od.textContent = s.output_dir || "—";
 
   // Show simulate button only in mock mode
   $("#btn-simulate").hidden = !s.mock;
 }
 
+function renderSensors(s) {
+  const hw = $("#sensors-hw");
+  const dev = $("#sensors-dev");
+  hw.innerHTML = "";
+  dev.innerHTML = "";
+  const entries = Object.entries(s.sensors || {}).sort();
+  for (const [name, value] of entries) {
+    let cls = value === "yes" ? "yes" : value === "no" ? "no" : "";
+    // An open cover is an alarm, not a neutral "yes".
+    if (name === "cover-open" && value === "yes") cls = "err";
+    const span = document.createElement("span");
+    span.className = "sensor " + cls;
+    span.innerHTML = `${escapeHtml(name)} <b>${escapeHtml(value)}</b>`;
+    (HW_SENSORS.includes(name) ? hw : dev).appendChild(span);
+  }
+  if (!hw.children.length) hw.innerHTML = '<span class="muted">none reported</span>';
+  if (!dev.children.length) dev.innerHTML = '<span class="muted">none reported</span>';
+  $("#sensors-updated").textContent = fmtTime(s.sensors_updated_at);
+}
+
+function updateBanner(s) {
+  const b = $("#banner");
+  const counts = s.jobs || {};
+  let cls = "";
+  let html = "";
+  if (!s.mock && !s.scanner_online) {
+    cls = "banner-warn";
+    html = "⚠️ <span><b>No scanner detected.</b> Check the USB cable — WebScan keeps looking and reconnects automatically, no restart needed.</span>";
+  } else if ((s.sensors || {})["cover-open"] === "yes") {
+    cls = "banner-err";
+    html = "⚠️ <span><b>The scanner cover is open.</b> Close it before scanning.</span>";
+  } else if (s.device_busy || (counts.scanning || 0) > 0) {
+    cls = "banner-info";
+    html = "⏳ <span><b>Scanning in progress…</b> the PDF will appear in the job list when it's ready.</span>";
+  }
+  if (!cls) {
+    b.hidden = true;
+    return;
+  }
+  b.hidden = false;
+  b.className = "banner " + cls;
+  b.innerHTML = html; // static strings only — nothing from the server is interpolated
+}
+
 function renderJobs(data) {
   const body = $("#jobs-body");
   const jobs = data.jobs || [];
+  const c = data.counts || {};
+
+  // Jobs card sub-line: live activity, settled breakdown, and the last result.
+  const parts = [];
+  if (c.queued) parts.push(`${c.queued} queued`);
+  if (c.scanning) parts.push(`${c.scanning} running`);
+  if (c.done) parts.push(`${c.done} done`);
+  if (c.empty) parts.push(`${c.empty} empty`);
+  if (c.failed) parts.push(`${c.failed} failed`);
+  const lastDone = jobs.find((j) => j.status === "done");
+  if (lastDone) {
+    parts.push(`last: ${lastDone.page_count}p ${relTime(lastDone.finished_at || lastDone.created_at)}`);
+  }
+  $("#card-jobs-sub").textContent = parts.join(" · ") || "no jobs yet";
+
   if (!jobs.length) {
     body.innerHTML =
       '<tr><td colspan="8" class="muted">No jobs yet. Load the feeder and press the scanner button — or use “Scan now”.</td></tr>';
@@ -124,7 +205,7 @@ function renderJobs(data) {
       <td><span class="status status-${statusCls}">${escapeHtml(job.status)}</span></td>
       <td>${job.page_count || 0}</td>
       <td>${duration(job.started_at, job.finished_at)}</td>
-      <td>${escapeHtml(fmtTime(job.created_at))}</td>
+      <td title="${escapeAttr(absTime(job.created_at))}">${escapeHtml(relTime(job.created_at))}</td>
       <td class="note" title="${escapeAttr(job.note || "")}">${escapeHtml(job.note || "")}</td>
       <td>
         ${dl}
@@ -146,13 +227,6 @@ function renderJobs(data) {
     });
   });
 }
-
-function escapeHtml(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
-}
-function escapeAttr(s) { return escapeHtml(s); }
 
 // ---------------------------------------------------------------- api
 
@@ -201,36 +275,66 @@ document.addEventListener("visibilitychange", () => {
 
 // ---------------------------------------------------------------- settings
 
+/* Set a form field from a config value, preserving values a <select>
+   doesn't know about (setting .value to a non-matching string would
+   silently blank the field per HTML spec, and the next save would then
+   wipe the config). */
+function setField(el, value) {
+  if (el.type === "checkbox") {
+    el.checked = !!value;
+    return;
+  }
+  const s = value === null || value === undefined ? "" : String(value);
+  if (el.tagName === "SELECT") {
+    const has = Array.from(el.options).some((o) => o.value === s);
+    if (!has) {
+      if (s === "") return; // no empty option and nothing to set: leave alone
+      const opt = document.createElement("option");
+      opt.value = s;
+      opt.textContent = `${s} (current)`;
+      el.appendChild(opt);
+    }
+  }
+  el.value = s;
+}
+
 async function loadSettings() {
-  let cfg;
+  let cfg, scanners;
   try {
-    cfg = await apiFetch("/api/config");
+    [cfg, scanners] = await Promise.all([
+      apiFetch("/api/config"),
+      apiFetch("/api/scanners"),
+    ]);
   } catch (e) {
-    console.warn("could not load config", e);
+    console.warn("could not load settings", e);
     return false;
   }
+
+  // Populate the device picker: auto-detect + every device the system sees.
+  const sel = $("#device-select");
+  sel.innerHTML = "";
+  const auto = document.createElement("option");
+  auto.value = "";
+  auto.textContent = "Auto-detect (first scanner)";
+  sel.appendChild(auto);
+  for (const d of scanners.devices || []) {
+    const o = document.createElement("option");
+    o.value = d.id;
+    o.textContent = `${d.description}`;
+    o.title = d.id;
+    sel.appendChild(o);
+  }
+
   const form = $("#settings-form");
   for (const el of form.elements) {
     if (!el.name) continue;
     const [section, key] = el.name.split(".");
-    const value = cfg[section]?.[key];
+    let value = cfg[section]?.[key];
     if (value === undefined) continue;
-    if (el.type === "checkbox") {
-      el.checked = !!value;
-    } else if (el.tagName === "SELECT" && value !== "" && el.value !== String(value)) {
-      // The config holds a value this select doesn't know (e.g. a
-      // backend-specific scan mode). Setting .value to a non-matching
-      // string would silently blank the field per HTML spec — and the
-      // next "Save settings" would then wipe the config. Surface the
-      // current value as an extra option instead.
-      const opt = document.createElement("option");
-      opt.value = String(value);
-      opt.textContent = `${value} (current)`;
-      el.appendChild(opt);
-      el.value = String(value);
-    } else {
-      el.value = value;
+    if (el.dataset.csv !== undefined && Array.isArray(value)) {
+      value = value.join(", ");
     }
+    setField(el, value);
   }
   return true;
 }
@@ -239,15 +343,28 @@ async function saveSettings(ev) {
   ev.preventDefault();
   const form = $("#settings-form");
   const patch = {};
+  const OMIT = Symbol("omit");
   for (const el of form.elements) {
-    if (!el.name) continue;
+    if (!el.name || el.disabled) continue;
     const [section, key] = el.name.split(".");
     patch[section] = patch[section] || {};
     let value;
-    if (el.type === "checkbox") value = el.checked;
-    else if (el.type === "number") value = el.value === "" ? null : Number(el.value);
-    else value = el.value;
-    if (value !== null) patch[section][key] = value;
+    if (el.type === "checkbox") {
+      value = el.checked;
+    } else if (el.type === "number") {
+      if (el.value.trim() === "") {
+        // Optional numeric fields (max pages, page size) clear to null;
+        // required ones are simply not sent when blank.
+        value = el.dataset.optional !== undefined ? null : OMIT;
+      } else {
+        value = Number(el.value);
+      }
+    } else if (el.dataset.csv !== undefined) {
+      value = el.value.split(",").map((s) => s.trim()).filter(Boolean);
+    } else {
+      value = el.value;
+    }
+    if (value !== OMIT) patch[section][key] = value;
   }
   const msg = $("#settings-msg");
   try {
@@ -256,13 +373,16 @@ async function saveSettings(ev) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });
-    msg.textContent = "saved ✓";
-    msg.style.color = "var(--ok)";
+    msg.textContent = "saved ✓ applies to the next scan";
+    msg.className = "msg msg-ok";
   } catch (e) {
     msg.textContent = "save failed: " + e.message;
-    msg.style.color = "var(--err)";
+    msg.className = "msg msg-err";
   }
-  setTimeout(() => { msg.textContent = ""; }, 3000);
+  setTimeout(() => {
+    msg.textContent = "";
+    msg.className = "msg";
+  }, 4000);
 }
 
 // ---------------------------------------------------------------- actions
@@ -272,10 +392,15 @@ async function scanNow() {
   try {
     const r = await apiFetch("/api/scan", { method: "POST" });
     msg.textContent = `job ${r.job_id} queued`;
+    msg.className = "msg msg-ok";
   } catch (e) {
-    msg.textContent = "scan failed: " + e.message;
+    msg.textContent = `scan failed: ${e.message}`;
+    msg.className = "msg msg-err";
   }
-  setTimeout(() => { msg.textContent = ""; }, 4000);
+  setTimeout(() => {
+    msg.textContent = "";
+    msg.className = "msg";
+  }, 4000);
   refresh();
 }
 
@@ -284,10 +409,15 @@ async function simulateButton() {
   try {
     await apiFetch("/api/simulate-button", { method: "POST" });
     msg.textContent = "button press simulated — watcher will pick it up";
+    msg.className = "msg msg-ok";
   } catch (e) {
-    msg.textContent = "simulate failed: " + e.message;
+    msg.textContent = `simulate failed: ${e.message}`;
+    msg.className = "msg msg-err";
   }
-  setTimeout(() => { msg.textContent = ""; }, 4000);
+  setTimeout(() => {
+    msg.textContent = "";
+    msg.className = "msg";
+  }, 4000);
 }
 
 // ---------------------------------------------------------------- wiring
@@ -296,13 +426,19 @@ $("#btn-scan").addEventListener("click", scanNow);
 $("#btn-simulate").addEventListener("click", simulateButton);
 $("#settings-form").addEventListener("submit", saveSettings);
 
-// Settings collapse — keyboard accessible (role/tabindex/aria in the HTML).
+// Settings collapse — keyboard accessible (role/tabindex/aria in the HTML),
+// open/closed state remembered between visits.
 const settingsToggle = $("#settings-toggle");
+function setSettingsOpen(open) {
+  $("#settings-body").hidden = !open;
+  settingsToggle.classList.toggle("open", open);
+  settingsToggle.setAttribute("aria-expanded", String(open));
+  try {
+    localStorage.setItem("webscan-settings-open", open ? "1" : "0");
+  } catch {}
+}
 function toggleSettings() {
-  const body = $("#settings-body");
-  body.hidden = !body.hidden;
-  settingsToggle.classList.toggle("open", !body.hidden);
-  settingsToggle.setAttribute("aria-expanded", String(!body.hidden));
+  setSettingsOpen($("#settings-body").hidden);
 }
 settingsToggle.addEventListener("click", toggleSettings);
 settingsToggle.addEventListener("keydown", (e) => {
@@ -311,6 +447,9 @@ settingsToggle.addEventListener("keydown", (e) => {
     toggleSettings();
   }
 });
+try {
+  if (localStorage.getItem("webscan-settings-open") === "1") setSettingsOpen(true);
+} catch {}
 
 refresh();
 setInterval(refresh, 1500);
