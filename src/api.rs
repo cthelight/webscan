@@ -216,6 +216,19 @@ pub async fn update_config(
     Ok(Json(updated))
 }
 
+/// The startup baseline behind the UI's "reset to defaults": built-in
+/// defaults plus the operator's `--set` / `WEBSCAN_DEFAULTS` overrides and
+/// the `WEBSCAN_*` environment overrides.
+pub async fn get_config_defaults(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, ApiError> {
+    let defaults = &state.defaults;
+    Ok(Json(json!({
+        "config": defaults.config,
+        "overridden": defaults.overridden,
+    })))
+}
+
 pub async fn simulate_button(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, ApiError> {

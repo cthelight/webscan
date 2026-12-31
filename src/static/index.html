@@ -126,7 +126,7 @@
           </label>
           <label>Probe timeout (secs)
             <input type="number" name="scanner.probe_timeout_secs" disabled>
-            <small class="hint">How long quick device polls may run before being killed. Applied at <b>startup</b> — change via <code>WEBSCAN_PROBE_TIMEOUT_SECS</code> or the config file.</small>
+            <small class="hint">How long quick device polls may run before being killed. Applied at <b>startup</b> — change via <code>WEBSCAN_PROBE_TIMEOUT_SECS</code> or <code>--set</code>.</small>
           </label>
         </fieldset>
 
@@ -230,8 +230,9 @@
 
         <div class="form-actions">
           <button type="submit" class="btn btn-primary">Save settings</button>
+          <button type="button" class="btn" id="btn-reset-defaults" title="Fill the form with the default values — nothing changes until you save">Reset to defaults</button>
           <span id="settings-msg" class="msg" role="status"></span>
-          <span class="muted small span-note">Everything here applies to the next scan immediately. Server bind, log level and mock settings apply at startup only (config file / environment).</span>
+          <span class="muted small span-note">Everything here applies to the next scan immediately. Server bind, log level and mock settings apply at startup only (environment variables or <code>--set</code>).</span>
         </div>
       </form>
     </div>

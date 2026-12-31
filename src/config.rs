@@ -1,13 +1,22 @@
-//! Configuration loading and environment overrides.
+//! Configuration: built-in defaults plus operator overrides.
 //!
-//! Configuration is read from a TOML file (optional) and then overridden by
-//! `WEBSCAN_*` environment variables, which is what makes the container easy to
-//! drive from `docker run -e ...` / docker-compose.
+//! There is no configuration file — the only files WebScan writes are the
+//! scanned PDFs. Values resolve in this order, each layer overriding the one
+//! before:
+//!
+//! 1. the built-in defaults in this file;
+//! 2. default overrides — the `WEBSCAN_DEFAULTS` env var and/or repeated
+//!    `--set key=value` CLI args (the args win over the env var);
+//! 3. `WEBSCAN_*` environment variables, which win over everything;
+//! 4. live edits from the UI/API — in memory only; a restart returns to
+//!    whatever layers 1–3 specify.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -199,66 +208,183 @@ impl Default for LoggingConfig {
     }
 }
 
-/// Candidate config-file locations probed when no explicit path is given.
-const DEFAULT_CONFIG_PATHS: &[&str] = &["/etc/webscan/config.toml", "./webscan.toml", "webscan.toml"];
-
-/// Load configuration from an explicit path, the `WEBSCAN_CONFIG` env var, a
-/// default location, or built-in defaults — then apply `WEBSCAN_*` overrides.
-pub fn load(explicit: Option<&Path>) -> Result<Config> {
-    let mut config = load_file(explicit)?;
-    apply_env_overrides(&mut config);
-    Ok(config)
+/// The startup configuration baseline, plus which defaults were overridden.
+/// Immutable after startup: this is what the UI's "reset to defaults" restores.
+#[derive(Debug, Clone)]
+pub struct Defaults {
+    /// The config a fresh start would run with: built-in defaults plus the
+    /// `--set` / `WEBSCAN_DEFAULTS` and `WEBSCAN_*` overrides.
+    pub config: Config,
+    /// Config keys whose *default* was overridden via `--set` /
+    /// `WEBSCAN_DEFAULTS`, e.g. `["scan.resolution"]` (sorted).
+    pub overridden: Vec<String>,
 }
 
-fn load_file(explicit: Option<&Path>) -> Result<Config> {
-    if let Some(path) = explicit {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("reading config file {}", path.display()))?;
-        let config: Config =
-            toml::from_str(&text).with_context(|| format!("parsing config file {}", path.display()))?;
-        return Ok(config);
-    }
+/// Resolve the configuration: built-in defaults → `WEBSCAN_DEFAULTS` →
+/// `--set` overrides → `WEBSCAN_*` environment overrides. There is no
+/// config-file layer: the environment (plus CLI args) is the only input.
+pub fn load(overrides: &[String]) -> Result<Defaults> {
+    let mut base =
+        serde_json::to_value(Config::default()).context("serializing built-in defaults")?;
+    let mut overridden = BTreeSet::new();
 
-    if let Ok(from_env) = std::env::var("WEBSCAN_CONFIG") {
-        let path = PathBuf::from(&from_env);
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading config file {}", path.display()))?;
-        let config: Config = toml::from_str(&text)
-            .with_context(|| format!("parsing config file {}", path.display()))?;
-        return Ok(config);
-    }
-
-    for candidate in DEFAULT_CONFIG_PATHS {
-        let path = Path::new(candidate);
-        if path.is_file() {
-            let text = std::fs::read_to_string(path)
-                .with_context(|| format!("reading config file {}", path.display()))?;
-            let config: Config = toml::from_str(&text)
-                .with_context(|| format!("parsing config file {}", path.display()))?;
-            tracing::info!("loaded config from {}", path.display());
-            return Ok(config);
+    if let Ok(spec) = std::env::var("WEBSCAN_DEFAULTS") {
+        for entry in spec.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            apply_override(&mut base, entry, "WEBSCAN_DEFAULTS", &mut overridden)?;
         }
     }
+    for entry in overrides {
+        apply_override(&mut base, entry, "--set", &mut overridden)?;
+    }
 
-    tracing::info!("no config file found; using defaults + environment");
-    Ok(Config::default())
+    let mut config: Config = serde_json::from_value(base).context(
+        "invalid configuration — check the --set / WEBSCAN_DEFAULTS keys and value types",
+    )?;
+    apply_env_overrides(&mut config)?;
+    tracing::info!("configuration resolved from defaults + --set/WEBSCAN_DEFAULTS + WEBSCAN_* env");
+    Ok(Defaults {
+        config,
+        overridden: overridden.into_iter().collect(),
+    })
 }
 
-fn apply_env_overrides(config: &mut Config) {
+/// Apply one `KEY=VALUE` override to the defaults tree. Keys are validated
+/// against the schema, so a typo (`scan.resoltuion`) fails loudly at startup
+/// instead of being silently ignored the way unknown serde fields would be.
+fn apply_override(
+    base: &mut Value,
+    entry: &str,
+    source: &str,
+    overridden: &mut BTreeSet<String>,
+) -> Result<()> {
+    let (key, raw) = entry
+        .split_once('=')
+        .ok_or_else(|| anyhow!("{source}: expected KEY=VALUE, got {entry:?}"))?;
+    let key = key.trim();
+    if key.is_empty() {
+        bail!("{source}: empty key in {entry:?}");
+    }
+    set_key(base, key, parse_value(raw))
+        .with_context(|| format!("{source}: applying {entry:?}"))?;
+    overridden.insert(key.to_string());
+    Ok(())
+}
+
+/// Parse an override value: `true`/`false`/`null`, integers, floats,
+/// `[a, b]` arrays, or a bare string (trimmed).
+fn parse_value(raw: &str) -> Value {
+    let t = raw.trim();
+    if t.eq_ignore_ascii_case("true") {
+        return Value::Bool(true);
+    }
+    if t.eq_ignore_ascii_case("false") {
+        return Value::Bool(false);
+    }
+    if t.eq_ignore_ascii_case("null") {
+        return Value::Null;
+    }
+    if let Ok(n) = t.parse::<i64>() {
+        return Value::from(n);
+    }
+    if let Some(n) = t.parse::<f64>().ok().and_then(serde_json::Number::from_f64) {
+        return Value::Number(n);
+    }
+    if let Some(inner) = t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let inner = inner.trim();
+        let items = if inner.is_empty() {
+            Vec::new()
+        } else {
+            inner.split(',').map(parse_value).collect()
+        };
+        return Value::Array(items);
+    }
+    Value::String(t.to_string())
+}
+
+/// Set a dotted key (`scan.resolution`, `server.bind`) in the defaults tree,
+/// refusing keys that are not part of the schema.
+fn set_key(base: &mut Value, key: &str, value: Value) -> Result<()> {
+    let parts: Vec<&str> = key.split('.').collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        bail!("invalid config key {key:?}");
+    }
+    let root = base
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("defaults are not a JSON object"))?;
+    set_in(root, &parts, key, value)
+}
+
+fn set_in(
+    obj: &mut serde_json::Map<String, Value>,
+    parts: &[&str],
+    key: &str,
+    value: Value,
+) -> Result<()> {
+    let (head, rest) = parts.split_first().expect("split of a non-empty slice");
+    let child = obj
+        .get_mut(*head)
+        .ok_or_else(|| anyhow!("unknown config key {key:?}"))?;
+    if rest.is_empty() {
+        *child = value;
+        return Ok(());
+    }
+    let child_obj = child
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("config key {key:?}: {head:?} is not a table"))?;
+    set_in(child_obj, rest, key, value)
+}
+
+/// Apply the `WEBSCAN_*` environment overrides — the strongest layer: these
+/// win over everything. Since the environment is the only configuration
+/// input, an invalid value is a startup error rather than a silent fallback.
+fn apply_env_overrides(config: &mut Config) -> Result<()> {
     macro_rules! env_str {
         ($key:literal, $slot:expr) => {
             if let Ok(v) = std::env::var($key) {
+                let v = v.trim();
                 if !v.is_empty() {
-                    *$slot = v;
+                    *$slot = v.to_string();
                 }
             }
         };
     }
-    macro_rules! env_path {
+    macro_rules! env_num {
         ($key:literal, $slot:expr) => {
             if let Ok(v) = std::env::var($key) {
+                let v = v.trim();
                 if !v.is_empty() {
-                    *$slot = PathBuf::from(v);
+                    *$slot = v
+                        .parse()
+                        .map_err(|e| anyhow!("{}: invalid value {:?} ({e})", $key, v))?;
+                }
+            }
+        };
+    }
+    macro_rules! env_opt_num {
+        ($key:literal, $slot:expr) => {
+            if let Ok(v) = std::env::var($key) {
+                let v = v.trim();
+                if !v.is_empty() {
+                    *$slot = Some(
+                        v.parse()
+                            .map_err(|e| anyhow!("{}: invalid value {:?} ({e})", $key, v))?,
+                    );
+                }
+            }
+        };
+    }
+    macro_rules! env_bool {
+        ($key:literal, $slot:expr) => {
+            if let Ok(v) = std::env::var($key) {
+                let v = v.trim();
+                if !v.is_empty() {
+                    *$slot = parse_bool(Some(v)).ok_or_else(|| {
+                        anyhow!(
+                            "{}: invalid boolean {:?} (use true/false, 1/0, yes/no or on/off)",
+                            $key,
+                            v
+                        )
+                    })?;
                 }
             }
         };
@@ -272,61 +398,28 @@ fn apply_env_overrides(config: &mut Config) {
     env_str!("WEBSCAN_BUTTON_OPTION", &mut config.button.option);
     env_str!("WEBSCAN_LOG_LEVEL", &mut config.logging.level);
 
-    env_path!("WEBSCAN_OUTPUT_DIR", &mut config.output.dir);
-
-    if let Ok(v) = std::env::var("WEBSCAN_SCAN_RESOLUTION") {
-        if let Ok(n) = v.trim().parse::<u32>() {
-            config.scan.resolution = n;
-        }
-    }
-    if let Ok(v) = std::env::var("WEBSCAN_SCAN_TIMEOUT_SECS") {
-        if let Ok(n) = v.trim().parse::<u64>() {
-            config.scanner.scan_timeout_secs = n;
-        }
-    }
-    if let Ok(v) = std::env::var("WEBSCAN_PROBE_TIMEOUT_SECS") {
-        if let Ok(n) = v.trim().parse::<u64>() {
-            config.scanner.probe_timeout_secs = n;
-        }
-    }
-    if let Ok(v) = std::env::var("WEBSCAN_SCAN_MAX_PAGES") {
-        if let Ok(n) = v.trim().parse::<u32>() {
-            config.scan.max_pages = Some(n);
-        }
-    }
-    if let Ok(v) = std::env::var("WEBSCAN_BUTTON_POLL_MS") {
-        if let Ok(n) = v.trim().parse::<u64>() {
-            config.button.poll_interval_ms = n;
-        }
-    }
-    if let Ok(v) = std::env::var("WEBSCAN_BUTTON_PRESS_DELAY_MS") {
-        if let Ok(n) = v.trim().parse::<u64>() {
-            config.button.press_delay_ms = n;
-        }
-    }
-    if let Ok(v) = std::env::var("WEBSCAN_BUTTON_DEBOUNCE_MS") {
-        if let Ok(n) = v.trim().parse::<u64>() {
-            config.button.debounce_ms = n;
-        }
-    }
-    if let Ok(v) = std::env::var("WEBSCAN_MOCK_PAGES") {
-        if let Ok(n) = v.trim().parse::<usize>() {
-            config.mock.pages_per_scan = n;
+    if let Ok(v) = std::env::var("WEBSCAN_OUTPUT_DIR") {
+        let v = v.trim();
+        if !v.is_empty() {
+            config.output.dir = PathBuf::from(v);
         }
     }
 
-    if let Some(b) = parse_bool(std::env::var("WEBSCAN_BUTTON_ENABLED").ok().as_deref()) {
-        config.button.enabled = b;
-    }
-    if let Some(b) = parse_bool(std::env::var("WEBSCAN_BUTTON_REQUIRE_PAPER").ok().as_deref()) {
-        config.button.require_paper = b;
-    }
-    if let Some(b) = parse_bool(std::env::var("WEBSCAN_OUTPUT_KEEP_PAGES").ok().as_deref()) {
-        config.output.keep_pages = b;
-    }
-    if let Some(b) = parse_bool(std::env::var("WEBSCAN_MOCK").ok().as_deref()) {
-        config.mock.enabled = b;
-    }
+    env_num!("WEBSCAN_SCAN_RESOLUTION", &mut config.scan.resolution);
+    env_num!("WEBSCAN_SCAN_TIMEOUT_SECS", &mut config.scanner.scan_timeout_secs);
+    env_num!("WEBSCAN_PROBE_TIMEOUT_SECS", &mut config.scanner.probe_timeout_secs);
+    env_opt_num!("WEBSCAN_SCAN_MAX_PAGES", &mut config.scan.max_pages);
+    env_num!("WEBSCAN_BUTTON_POLL_MS", &mut config.button.poll_interval_ms);
+    env_num!("WEBSCAN_BUTTON_PRESS_DELAY_MS", &mut config.button.press_delay_ms);
+    env_num!("WEBSCAN_BUTTON_DEBOUNCE_MS", &mut config.button.debounce_ms);
+    env_num!("WEBSCAN_MOCK_PAGES", &mut config.mock.pages_per_scan);
+
+    env_bool!("WEBSCAN_BUTTON_ENABLED", &mut config.button.enabled);
+    env_bool!("WEBSCAN_BUTTON_REQUIRE_PAPER", &mut config.button.require_paper);
+    env_bool!("WEBSCAN_OUTPUT_KEEP_PAGES", &mut config.output.keep_pages);
+    env_bool!("WEBSCAN_MOCK", &mut config.mock.enabled);
+
+    Ok(())
 }
 
 fn parse_bool(raw: Option<&str>) -> Option<bool> {
@@ -340,14 +433,91 @@ fn parse_bool(raw: Option<&str>) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn defaults_value() -> Value {
+        serde_json::to_value(Config::default()).unwrap()
+    }
 
     #[test]
-    fn default_config_is_serializable() {
+    fn default_config_json_roundtrip() {
         let config = Config::default();
-        let text = toml::to_string(&config).unwrap();
-        let back: Config = toml::from_str(&text).unwrap();
+        let value = serde_json::to_value(&config).unwrap();
+        let back: Config = serde_json::from_value(value).unwrap();
         assert_eq!(back.scan.resolution, config.scan.resolution);
-        assert_eq!(back.button.option, config.button.option);
+        assert_eq!(back.output.dir, config.output.dir);
+        assert_eq!(back.scan.max_pages, None);
+        assert!(back.scan.extra_args.is_empty());
+    }
+
+    #[test]
+    fn parse_value_kinds() {
+        assert_eq!(parse_value("600"), json!(600));
+        assert_eq!(parse_value("-5"), json!(-5));
+        assert_eq!(parse_value(" 215.9 "), json!(215.9));
+        assert_eq!(parse_value("true"), json!(true));
+        assert_eq!(parse_value(" TRUE "), json!(true));
+        assert_eq!(parse_value("false"), json!(false));
+        assert_eq!(parse_value("null"), Value::Null);
+        assert_eq!(parse_value("  Color  "), json!("Color"));
+        assert_eq!(parse_value("[--brightness=5, --contrast=2]"), json!(["--brightness=5", "--contrast=2"]));
+        assert_eq!(parse_value("[1, 2]"), json!([1, 2]));
+        assert_eq!(parse_value("[]"), json!([]));
+        // Not a number, not an array: stays a string.
+        assert_eq!(parse_value("ADF Duplex"), json!("ADF Duplex"));
+    }
+
+    #[test]
+    fn set_key_validates_against_the_schema() {
+        let mut v = defaults_value();
+        set_key(&mut v, "scan.resolution", json!(450)).unwrap();
+        assert_eq!(v["scan"]["resolution"], json!(450));
+        set_key(&mut v, "server.bind", json!("127.0.0.1:9090")).unwrap();
+        assert_eq!(v["server"]["bind"], json!("127.0.0.1:9090"));
+
+        // Typos and non-keys fail loudly instead of being silently ignored.
+        assert!(set_key(&mut v, "scan.resoltuion", json!(1)).is_err());
+        assert!(set_key(&mut v, "nope", json!(1)).is_err());
+        assert!(set_key(&mut v, "scan..resolution", json!(1)).is_err());
+        // Descending through a scalar is an error, not a crash.
+        assert!(set_key(&mut v, "server.bind.x", json!(1)).is_err());
+    }
+
+    #[test]
+    fn apply_override_parses_and_records() {
+        let mut v = defaults_value();
+        let mut seen = BTreeSet::new();
+        apply_override(&mut v, "scan.resolution=600", "--set", &mut seen).unwrap();
+        assert_eq!(v["scan"]["resolution"], json!(600));
+        assert!(seen.contains("scan.resolution"));
+
+        // Values may contain '=' (extra args) and commas inside arrays.
+        apply_override(&mut v, "scan.extra_args=[--brightness=5,--contrast=2]", "--set", &mut seen).unwrap();
+        assert_eq!(v["scan"]["extra_args"], json!(["--brightness=5", "--contrast=2"]));
+
+        // Malformed entries error with the source named.
+        let err = apply_override(&mut v, "scan.resolution", "--set", &mut seen).unwrap_err();
+        assert!(err.to_string().contains("--set"), "{err}");
+        assert!(apply_override(&mut v, "=600", "--set", &mut seen).is_err());
+    }
+
+    #[test]
+    fn overrides_beat_builtins_and_bad_types_error() {
+        let mut v = defaults_value();
+        let mut seen = BTreeSet::new();
+        apply_override(&mut v, "scan.resolution=450", "--set", &mut seen).unwrap();
+        let cfg: Config = serde_json::from_value(v).unwrap();
+        assert_eq!(cfg.scan.resolution, 450);
+        assert_eq!(cfg.scan.mode, "Color"); // untouched keys keep built-ins
+
+        // A value of the wrong type for its key is a clear error…
+        let mut bad = defaults_value();
+        apply_override(&mut bad, "scan.resolution=abc", "--set", &mut seen).unwrap();
+        let err = serde_json::from_value::<Config>(bad).unwrap_err();
+        assert!(err.to_string().contains("abc"), "{err}");
+        // …and an unknown key never reaches deserialization.
+        let mut unknown = defaults_value();
+        assert!(apply_override(&mut unknown, "scan.nope=1", "--set", &mut seen).is_err());
     }
 
     #[test]

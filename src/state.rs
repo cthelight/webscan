@@ -9,15 +9,20 @@ use anyhow::{Result, anyhow};
 use tokio::sync::{RwLock, mpsc};
 
 use crate::button::ButtonSource;
-use crate::config::Config;
+use crate::config::{Config, Defaults};
 use crate::jobs::{JobId, JobRequest, JobStatus, JobStore, Trigger};
 use crate::scanner::Scanner;
 use crate::scanner::mock::MockState;
 
 /// Everything the server and its background tasks share.
 pub struct AppState {
-    /// Live configuration (editable at runtime via the API).
+    /// Live configuration (editable at runtime via the API; in memory only —
+    /// a restart returns to the environment baseline).
     pub config: RwLock<Config>,
+    /// The immutable startup baseline (built-in defaults plus the operator's
+    /// `--set` / `WEBSCAN_DEFAULTS` and `WEBSCAN_*` overrides) that the UI's
+    /// "reset to defaults" restores.
+    pub defaults: Defaults,
     /// The scanner backend (SANE or mock).
     pub scanner: Arc<dyn Scanner>,
     /// The button source (SANE sensor polling or mock).
@@ -51,7 +56,7 @@ impl AppState {
     /// Build the state and return it together with the receiver the worker task
     /// should consume.
     pub fn new(
-        config: Config,
+        defaults: Defaults,
         scanner: Arc<dyn Scanner>,
         button_source: Arc<dyn ButtonSource>,
         mock_state: Option<Arc<MockState>>,
@@ -59,7 +64,8 @@ impl AppState {
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<JobRequest>) {
         let (job_tx, job_rx) = mpsc::unbounded_channel();
         let state = Arc::new(Self {
-            config: RwLock::new(config),
+            config: RwLock::new(defaults.config.clone()),
+            defaults,
             scanner,
             button_source,
             store: JobStore::new(job_cap),

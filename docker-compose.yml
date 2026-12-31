@@ -4,6 +4,8 @@ services:
     image: webscan
     container_name: webscan
     restart: unless-stopped
+    # Override built-in defaults (see README, "Configuration"):
+    # command: --set scan.resolution=600
     # Run unprivileged: uncomment and match the uid:gid that owns ./scans on
     # the host. Requires the udev rule from the README ("USB permissions &
     # running as non-root") so the scanner device node is writable for it.
@@ -17,8 +19,6 @@ services:
       # the host's udev (e.g. after a replug on a new bus number) appear
       # inside the container automatically.
       - /dev/bus/usb:/dev/bus/usb
-      # Optional: mount your own config to override defaults.
-      # - ./webscan.toml:/etc/webscan/config.toml:ro
     # Allow the whole USB major (189) in the device cgroup. Required because
     # a replugged scanner can come back on a *new* bus/device number, and
     # Docker's `--device /dev/bus/usb` only snapshots + allows the minors
@@ -33,3 +33,5 @@ services:
       # Any WEBSCAN_* override works here, e.g.:
       # - WEBSCAN_SCAN_RESOLUTION=300
       # - WEBSCAN_BUTTON_OPTION=scan
+      # Or shift several defaults at once:
+      # - WEBSCAN_DEFAULTS=scan.resolution=600;logging.level=debug

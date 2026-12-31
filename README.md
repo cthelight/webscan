@@ -154,15 +154,31 @@ Locally: `WEBSCAN_MOCK=1 cargo run`.
 
 ## Configuration
 
-Defaults are built in; override via a TOML file or `WEBSCAN_*` environment
-variables (env wins). See [`webscan.toml.example`](webscan.toml.example) for
-a fully commented config. The file is probed at `/etc/webscan/config.toml`,
-`$WEBSCAN_CONFIG`, or `./webscan.toml`.
+There is **no configuration file** — the only files WebScan writes are the
+scanned PDFs. Every setting comes from, in increasing order of precedence:
+
+1. **Built-in defaults** (the values in the table below).
+2. **Default overrides** — repeatable `--set key=value` CLI args and/or the
+   `WEBSCAN_DEFAULTS` env var. These shift the *baseline*; the dedicated
+   `WEBSCAN_*` variables (layer 3) still win over them:
+
+   ```bash
+   docker run ... webscan --set scan.resolution=600 --set "scan.extra_args=[--brightness=5]"
+   docker run ... -e WEBSCAN_DEFAULTS="scan.resolution=600;logging.level=debug" webscan
+   ```
+
+   `key` is a dotted config path (`scan.resolution`, `server.bind`, … — the
+   full list in `webscan --help`). Unknown keys and malformed values fail at
+   startup instead of being silently ignored. This is also the only way to
+   set the keys that have no dedicated env var: `scan.page_width_mm`,
+   `scan.page_height_mm`, `scan.extra_args`, `output.pdf_compression`.
+3. **`WEBSCAN_*` environment variables** — win over everything:
 
 | Env var | Config key | Default | Meaning |
 | --- | --- | --- | --- |
 | `WEBSCAN_SERVER_BIND` | `server.bind` | `0.0.0.0:8080` | Listen address |
 | `WEBSCAN_SCANNER_DEVICE` | `scanner.device` | *(auto)* | SANE device id |
+| `WEBSCAN_SCAN_TIMEOUT_SECS` | `scanner.scan_timeout_secs` | `600` | Kill a batch scan after this long |
 | `WEBSCAN_PROBE_TIMEOUT_SECS` | `scanner.probe_timeout_secs` | `10` | Timeout for `scanimage -L`/`-A` probes |
 | `WEBSCAN_SCAN_RESOLUTION` | `scan.resolution` | `300` | DPI |
 | `WEBSCAN_SCAN_MODE` | `scan.mode` | `Color` | `Color`/`Gray`/`Halftone`/`Lineart` |
@@ -182,8 +198,12 @@ a fully commented config. The file is probed at `/etc/webscan/config.toml`,
 | `WEBSCAN_MOCK_PAGES` | `mock.pages_per_scan` | `3` | Fake pages per mock scan |
 | `WEBSCAN_LOG_LEVEL` | `logging.level` | `info` | Or use `RUST_LOG` |
 
-Most settings are also editable live in the UI (**Settings** panel, saved via
-`PUT /api/config`) and take effect on the next scan.
+Most settings are also editable live in the UI (**⚙ Settings**, saved via
+`PUT /api/config`) and take effect on the next scan — but **in memory only**:
+a restart returns to whatever the CLI args and environment specify. The
+**Reset to defaults** button in the settings modal refills the form with the
+startup baseline (built-in defaults plus any `--set` / `WEBSCAN_DEFAULTS` /
+`WEBSCAN_*` overrides) for review before you save.
 
 ## Using a different scanner
 
@@ -196,7 +216,8 @@ Most settings are also editable live in the UI (**Settings** panel, saved via
 3. Adjust `scan.source` / `scan.mode` and, if the button sensor has another
    name, `button.option` (look for a `[hardware]` boolean option in `-A`
    output). If the backend exposes no button sensor, set
-   `button.enabled = false` and use **Scan now** / `POST /api/scan`.
+   `WEBSCAN_BUTTON_ENABLED=false` (or `--set button.enabled=false`) and use
+   **Scan now** / `POST /api/scan`.
 
 ## API
 
@@ -210,7 +231,8 @@ Most settings are also editable live in the UI (**Settings** panel, saved via
 | `GET /api/jobs` / `GET /api/jobs/{id}` | Job history / one job |
 | `GET /api/jobs/{id}/pdf` | Download the PDF |
 | `DELETE /api/jobs/{id}` | Delete job + PDF |
-| `GET` / `PUT /api/config` | Read / partial-update config |
+| `GET` / `PUT /api/config` | Read / partial-update config (in memory; restart returns to the CLI/env baseline) |
+| `GET /api/config/defaults` | The startup baseline behind **Reset to defaults** |
 | `POST /api/simulate-button` | Mock mode only: fire the virtual button |
 
 ## Security

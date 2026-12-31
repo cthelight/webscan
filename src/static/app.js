@@ -546,6 +546,37 @@ async function saveSettings(ev) {
 
 // ---------------------------------------------------------------- actions
 
+/* "Reset to defaults": fill the form with the server's startup baseline —
+   built-in defaults plus whatever the operator set via --set /
+   WEBSCAN_DEFAULTS / WEBSCAN_*. Nothing is applied until Save, like every
+   other edit in this modal; Cancel/Close discards. */
+async function resetToDefaults() {
+  let d;
+  try {
+    d = await apiFetch("/api/config/defaults");
+  } catch (e) {
+    flashSettingsMsg("could not load defaults: " + e.message, true);
+    return;
+  }
+  const form = $("#settings-form");
+  for (const el of form.elements) {
+    // Startup-only fields (disabled) keep showing the values the running
+    // server actually uses — they can't be changed from here anyway.
+    if (!el.name || el.disabled) continue;
+    const [section, key] = el.name.split(".");
+    let value = d.config?.[section]?.[key];
+    if (value === undefined) continue;
+    if (el.dataset.csv !== undefined && Array.isArray(value)) {
+      value = value.join(", ");
+    }
+    setField(el, value);
+  }
+  const note = d.overridden?.length
+    ? ` (set by operator: ${d.overridden.join(", ")})`
+    : "";
+  flashSettingsMsg(`defaults loaded${note} — press Save to apply`, false);
+}
+
 async function scanNow() {
   const msg = $("#action-msg");
   try {
@@ -583,6 +614,7 @@ async function simulateButton() {
 
 $("#btn-scan").addEventListener("click", scanNow);
 $("#btn-simulate").addEventListener("click", simulateButton);
+$("#btn-reset-defaults").addEventListener("click", resetToDefaults);
 $("#settings-form").addEventListener("submit", saveSettings);
 
 // ---------------------------------------------------------------- settings modal
