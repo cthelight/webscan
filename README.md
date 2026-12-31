@@ -205,7 +205,7 @@ Most settings are also editable live in the UI (**Settings** panel, saved via
 | `GET /api/health` | Liveness + mock flag |
 | `GET /api/status` | Device, sensors, button state, job counts, settings snapshot |
 | `GET /api/scanners` | Detected devices |
-| `GET /api/scanners/options?device=` | Device options, sensors and numeric constraints (e.g. the resolution range) |
+| `GET /api/scanners/options?device=` | Device options, numeric constraints (e.g. the resolution range) and the read-only sensor list |
 | `POST /api/scan` | Queue a manual scan |
 | `GET /api/jobs` / `GET /api/jobs/{id}` | Job history / one job |
 | `GET /api/jobs/{id}/pdf` | Download the PDF |

@@ -342,6 +342,115 @@ function setField(el, value) {
   el.value = s;
 }
 
+/* Options WebScan already passes explicitly — the picker skips them in
+   favour of the dedicated form fields. */
+const FORM_COVERED = ["resolution", "mode", "source", "page-width", "page-height"];
+
+let deviceOpts = null; // { options, constraints, read_only } for the arg picker
+
+/* Fill the extra-args picker with every option the scanner reports that the
+   form doesn't already cover and the backend doesn't mark read-only
+   (`[hardware]` sensors like page-loaded are not settable). */
+async function populateOptionPicker() {
+  const sel = $("#picker-option");
+  const val = $("#picker-value");
+  const add = $("#picker-add");
+  try {
+    deviceOpts = await apiFetch("/api/scanners/options");
+  } catch (e) {
+    deviceOpts = null;
+    sel.innerHTML = "";
+    const off = document.createElement("option");
+    off.value = "";
+    off.textContent = "Scanner offline — options unavailable";
+    sel.appendChild(off);
+    val.disabled = true;
+    add.disabled = true;
+    return;
+  }
+  const ro = new Set(deviceOpts.read_only || []);
+  const names = Object.keys(deviceOpts.options || {})
+    .filter((n) => !ro.has(n) && !FORM_COVERED.includes(n))
+    .sort();
+  sel.innerHTML = "";
+  const ph = document.createElement("option");
+  ph.value = "";
+  ph.textContent = names.length
+    ? `Pick a device option (${names.length} available)…`
+    : "No extra options reported";
+  sel.appendChild(ph);
+  for (const n of names) {
+    const o = document.createElement("option");
+    o.value = n;
+    const cur = (deviceOpts.options || {})[n];
+    o.textContent = cur !== undefined ? `${n} = ${cur}` : n;
+    sel.appendChild(o);
+  }
+  val.disabled = false;
+  add.disabled = false;
+  onPickerOptionChange();
+}
+
+/* Show the picked option's current value; use a number input with the
+   device's own min/max/step when it reports a numeric range. */
+function onPickerOptionChange() {
+  const sel = $("#picker-option");
+  const val = $("#picker-value");
+  const name = sel.value;
+  if (!name || !deviceOpts) {
+    return;
+  }
+  const c = (deviceOpts.constraints || {})[name];
+  if (c && c.min != null && c.max != null) {
+    val.type = "number";
+    val.min = String(c.min);
+    val.max = String(c.max);
+    val.step = String(c.step != null ? c.step : 1);
+  } else {
+    val.type = "text";
+    val.min = "";
+    val.max = "";
+    val.step = "";
+  }
+  const cur = (deviceOpts.options || {})[name];
+  val.value = cur !== undefined ? String(cur) : "";
+  val.placeholder = cur !== undefined ? `current: ${cur}` : "value";
+}
+
+/* Append (or, for the same option, replace) `--name=value` in the
+   extra-args field. Nothing is applied until the form is saved. */
+function addPickedArg() {
+  const name = $("#picker-option").value;
+  if (!name) return;
+  const val = $("#picker-value");
+  const value = val.value.trim();
+  if (value === "") {
+    flashSettingsMsg("enter a value first", true);
+    return;
+  }
+  const field = document.querySelector('input[name="scan.extra_args"]');
+  if (!field) return;
+  const parts = field.value
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .filter((p) => !p.startsWith(`--${name}=`)); // one entry per option
+  parts.push(`--${name}=${value}`);
+  field.value = parts.join(", ");
+  flashSettingsMsg(`added --${name}=${value} — Save to apply`, false);
+}
+
+function flashSettingsMsg(text, isErr) {
+  const msg = $("#settings-msg");
+  msg.textContent = text;
+  msg.className = "msg " + (isErr ? "msg-err" : "msg-ok");
+  clearTimeout(flashSettingsMsg._t);
+  flashSettingsMsg._t = setTimeout(() => {
+    msg.textContent = "";
+    msg.className = "msg";
+  }, 4000);
+}
+
 async function loadSettings() {
   let cfg, scanners, optInfo;
   try {
@@ -486,6 +595,7 @@ function openSettings(opener) {
   overlay.hidden = false;
   document.body.classList.add("modal-open");
   $("#btn-settings-close").focus();
+  populateOptionPicker(); // refresh the extra-args picker from the live device
 }
 
 function closeSettings() {
@@ -499,6 +609,20 @@ function closeSettings() {
 document.querySelectorAll(".open-settings").forEach((b) =>
   b.addEventListener("click", () => openSettings(b)));
 $("#btn-settings-close").addEventListener("click", closeSettings);
+
+// Extra-args picker wiring.
+$("#picker-option").addEventListener("change", onPickerOptionChange);
+$("#picker-add").addEventListener("click", addPickedArg);
+// Enter inside the picker must not submit the settings form; in the value
+// field it means "add".
+for (const el of [$("#picker-option"), $("#picker-value")]) {
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (el.id === "picker-value") addPickedArg();
+    }
+  });
+}
 
 // Backdrop click closes — but only when the press *starts* on the backdrop,
 // so a text selection dragged out of the modal doesn't dismiss it.

@@ -103,7 +103,16 @@ impl Scanner for MockScanner {
                 unit: Some("dpi".into()),
             },
         );
-        Ok(DeviceOptions { values, constraints })
+        Ok(DeviceOptions {
+            values,
+            constraints,
+            read_only: vec![
+                "cover-open".into(),
+                "page-loaded".into(),
+                "power-save".into(),
+                "scan".into(),
+            ],
+        })
     }
 
     async fn scan_batch(

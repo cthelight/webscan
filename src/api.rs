@@ -114,6 +114,7 @@ pub async fn scanner_options(
         "device": device,
         "options": options.values,
         "constraints": options.constraints,
+        "read_only": options.read_only,
     })))
 }
 

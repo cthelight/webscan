@@ -41,11 +41,15 @@ pub struct OptionConstraint {
 }
 
 /// Everything `scanimage -A` tells us about a device: the current value of
-/// every option, plus (for numeric options) the allowed range and step.
+/// every option, the numeric range/step constraints where reported, and the
+/// options the backend marks as read-only hardware state.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceOptions {
     pub values: HashMap<String, String>,
     pub constraints: HashMap<String, OptionConstraint>,
+    /// Options tagged `[hardware]` in the `-A` output — sensors and state
+    /// the backend does not accept writes for.
+    pub read_only: Vec<String>,
 }
 
 #[async_trait]
@@ -325,7 +329,28 @@ fn leading_number(s: &str) -> Option<(f64, &str)> {
     Some((num.parse().ok()?, rest.trim()))
 }
 
-
+/// Names of the options the backend tags `[hardware]` in its `-A` output —
+/// read-only sensors and state (the `scan` button, `page-loaded`, paper-size
+/// detectors, …). These are not settable via `scanimage`.
+pub fn parse_read_only(options_output: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in options_output.lines() {
+        let trimmed = line.trim_start();
+        if !trimmed.starts_with("--") || !trimmed.contains("[hardware]") {
+            continue;
+        }
+        let after_dashes = &trimmed[2..];
+        let name: String = after_dashes
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if !name.is_empty() {
+            out.push(name);
+        }
+    }
+    out.sort();
+    out
+}
 
 #[cfg(test)]
 mod tests {
@@ -425,4 +450,23 @@ mod tests {
         assert!(map.contains_key("resolution"));
     }
 
+    #[test]
+    fn parses_read_only_hardware_options() {
+        // Real `[hardware]` tags from a Fujitsu ScanSnap iX500.
+        let out = "    --scan[=(yes|no)] [no] [hardware]\n\
+                   --page-loaded[=(yes|no)] [yes] [hardware]\n\
+                   --cover-open[=(yes|no)] [no] [hardware]\n\
+                   --resolution 50..600dpi (in steps of 1) [600]\n\
+                   --brightness -127..127 [0]\n";
+        assert_eq!(
+            parse_read_only(out),
+            vec!["cover-open".to_string(), "page-loaded".to_string(), "scan".to_string()]
+        );
+    }
+
+    #[test]
+    fn read_only_ignores_options_without_the_tag() {
+        let out = "    --resolution 50..600dpi [600]\n    --bgcolor[=(Default|White)] [Default]\n";
+        assert!(parse_read_only(out).is_empty());
+    }
 }

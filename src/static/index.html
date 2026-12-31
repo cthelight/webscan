@@ -169,10 +169,17 @@
             <input type="number" name="scanner.scan_timeout_secs" min="10" step="10">
             <small class="hint">A single batch scan is cancelled after this long.</small>
           </label>
-          <label class="span-all">Extra scanimage arguments
+          <div class="field span-all">Extra scanimage arguments
             <input type="text" name="scan.extra_args" placeholder="--brightness=5, --contrast=2" data-csv>
-            <small class="hint">Advanced: raw arguments appended to every scan, comma-separated. Options your scanner reports that the form doesn't cover (e.g. brightness) can be passed here.</small>
-          </label>
+            <div class="arg-picker">
+              <select id="picker-option" aria-label="Device option to pass">
+                <option value="">Pick a device option…</option>
+              </select>
+              <input type="text" id="picker-value" placeholder="value" aria-label="Value" disabled>
+              <button type="button" class="btn btn-sm" id="picker-add" disabled>Add</button>
+            </div>
+            <small class="hint">Advanced: raw arguments appended to every scan, comma-separated. Any option the scanner reports that this form doesn't cover (brightness, contrast, deskew…) can be passed here — or pick one above and we'll write the argument for you. Read-only sensors are hidden from the picker.</small>
+          </div>
         </fieldset>
 
         <fieldset>

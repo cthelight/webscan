@@ -13,8 +13,8 @@ use tokio::process::Command;
 
 use crate::config::ScanConfig;
 use crate::scanner::{
-    parse_all_constraints, parse_all_options, parse_device_list, DeviceOptions, Scanner,
-    ScannerDevice, ScannedPages,
+    parse_all_constraints, parse_all_options, parse_device_list, parse_read_only, DeviceOptions,
+    Scanner, ScannerDevice, ScannedPages,
 };
 
 pub struct SaneScanner {
@@ -92,6 +92,7 @@ impl Scanner for SaneScanner {
         Ok(DeviceOptions {
             values: parse_all_options(&stdout),
             constraints: parse_all_constraints(&stdout),
+            read_only: parse_read_only(&stdout),
         })
     }
 

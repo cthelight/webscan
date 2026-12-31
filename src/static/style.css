@@ -358,7 +358,16 @@ body.modal-open { overflow: hidden; }
   font-family: ui-monospace, monospace;
 }
 
-
+/* One-click helper above the extra-args field: pick a device option,
+   confirm its value, and the `--name=value` argument is written for you. */
+.arg-picker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.arg-picker select { flex: 1 1 auto; min-width: 0; }
+.arg-picker input { flex: 0 1 150px; }
+.arg-picker .btn { flex: none; }
 
 .hint {
   color: var(--muted);
