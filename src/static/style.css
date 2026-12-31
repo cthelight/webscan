@@ -217,6 +217,16 @@ h2.collapsible.open .chev { transform: rotate(90deg); }
 .sensor.err { background: #2d1214; border-color: #6e2c28; }
 .sensor.err b { color: var(--err); }
 
+/* Chips for options WebScan overrides: device value struck through,
+   the value actually used highlighted. */
+.sensor.over { border-color: var(--accent); }
+.sensor s { color: var(--muted); text-decoration: line-through; }
+.sensor .use { color: var(--accent); font-weight: 600; }
+
+.sensors-note { line-height: 1.5; }
+.sensors-note s { text-decoration: line-through; }
+.sensors-note .use { color: var(--accent); font-weight: 600; }
+
 /* ---------------------------------------------------------------- settings */
 
 #settings-form { display: flex; flex-direction: column; gap: 16px; }

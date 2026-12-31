@@ -4,9 +4,18 @@ const $ = (sel) => document.querySelector(sel);
 
 let configLoaded = false;
 let refreshing = false;
+let lastConfig = null; // snapshot of the saved config, for the sensor chips
 
 /* Sensors that describe the physical device state (vs. its configured settings). */
 const HW_SENSORS = ["scan", "page-loaded", "cover-open", "power-save"];
+
+/* Device-reported options that WebScan overrides on every scan with the
+   saved config value — the chips show the effective value next to them. */
+const OVERRIDDEN = {
+  resolution: ["scan", "resolution"],
+  mode: ["scan", "mode"],
+  source: ["scan", "source"],
+};
 
 // ---------------------------------------------------------------- helpers
 
@@ -127,8 +136,18 @@ function renderSensors(s) {
     // An open cover is an alarm, not a neutral "yes".
     if (name === "cover-open" && value === "yes") cls = "err";
     const span = document.createElement("span");
+    const override = OVERRIDDEN[name] && lastConfig?.[OVERRIDDEN[name][0]]?.[OVERRIDDEN[name][1]];
+    if (override !== undefined && override !== null && String(override) !== String(value)) {
+      // WebScan will scan with the configured value, not the device default:
+      // show the device value struck through and the effective one in accent.
+      cls += " over";
+      span.title = `WebScan scans with “${override}” from ⚙ Settings, not the “${value}” the device reports.`;
+      span.innerHTML =
+        `${escapeHtml(name)} <s>${escapeHtml(value)}</s> <span class="use">→ ${escapeHtml(override)}</span>`;
+    } else {
+      span.innerHTML = `${escapeHtml(name)} <b>${escapeHtml(value)}</b>`;
+    }
     span.className = "sensor " + cls;
-    span.innerHTML = `${escapeHtml(name)} <b>${escapeHtml(value)}</b>`;
     (HW_SENSORS.includes(name) ? hw : dev).appendChild(span);
   }
   if (!hw.children.length) hw.innerHTML = '<span class="muted">none reported</span>';
@@ -309,6 +328,7 @@ async function loadSettings() {
     console.warn("could not load settings", e);
     return false;
   }
+  lastConfig = cfg;
 
   // Populate the device picker: auto-detect + every device the system sees.
   const sel = $("#device-select");
@@ -375,6 +395,7 @@ async function saveSettings(ev) {
     });
     msg.textContent = "saved ✓ applies to the next scan";
     msg.className = "msg msg-ok";
+    loadSettings(); // refresh the snapshot so sensor chips show new effective values
   } catch (e) {
     msg.textContent = "save failed: " + e.message;
     msg.className = "msg msg-err";

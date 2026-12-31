@@ -65,11 +65,17 @@
         <div id="sensors-hw" class="sensors"><span class="muted">no data yet</span></div>
       </div>
       <div class="sensor-group">
-        <h3>Device settings</h3>
+        <h3>Scanner settings (reported by the device)</h3>
         <div id="sensors-dev" class="sensors"><span class="muted">no data yet</span></div>
       </div>
     </div>
-    <p class="muted small">updated <span id="sensors-updated">—</span></p>
+    <p class="muted small sensors-note">
+      Hardware sensors are the live physical state of the device. The chips above are what the
+      <i>scanner</i> reports about itself — read-only, and WebScan overrides
+      <code>resolution</code>, <code>mode</code>, <code>source</code> and <code>format</code> on
+      every scan with your ⚙ Settings values, shown as <s>device</s> → <span class="use">used</span>.
+      Updated <span id="sensors-updated">—</span>
+    </p>
   </section>
 
   <!-- Jobs -->
@@ -122,7 +128,7 @@
           </label>
           <label>Scan source
             <input type="text" name="scan.source" placeholder="ADF Duplex">
-            <small class="hint">“ADF Duplex” scans both sides of each sheet, “ADF Front” only one side. Exact names vary by scanner — see the device settings chips above.</small>
+            <small class="hint">“ADF Duplex” scans both sides of each sheet, “ADF Front” only one side. Exact names vary by scanner — see the chips in “Live scanner state” above.</small>
           </label>
           <label>Page image format
             <select name="scan.format">
@@ -148,7 +154,7 @@
           </label>
           <label class="span-all">Extra scanimage arguments
             <input type="text" name="scan.extra_args" placeholder="--brightness=5, --contrast=2" data-csv>
-            <small class="hint">Advanced: raw arguments appended to every scan, comma-separated. Only add ones your scanner's backend supports.</small>
+            <small class="hint">Advanced: raw arguments appended to every scan, comma-separated. Options your scanner reports that the form doesn't cover (e.g. brightness) can be passed here.</small>
           </label>
         </fieldset>
 
