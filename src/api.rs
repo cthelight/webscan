@@ -10,7 +10,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::config::Config;
+use crate::config::{Config, EnvExport};
 use crate::jobs::{JobCounts, ScanJob, Trigger};
 use crate::state::AppState;
 
@@ -227,6 +227,16 @@ pub async fn get_config_defaults(
         "config": defaults.config,
         "overridden": defaults.overridden,
     })))
+}
+
+/// The current settings as a copyable list of `WEBSCAN_*` environment
+/// variables — only the ones that differ from the built-in defaults.
+pub async fn get_config_env(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<EnvExport>, ApiError> {
+    let cfg = state.config.read().await;
+    let export = crate::config::export_env(&cfg).map_err(ApiError::internal)?;
+    Ok(Json(export))
 }
 
 pub async fn simulate_button(

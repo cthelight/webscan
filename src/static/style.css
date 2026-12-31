@@ -387,6 +387,40 @@ body.modal-open { overflow: hidden; }
   line-height: 1.45;
 }
 
+.export-bar {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.export-bar .btn { flex: none; }
+.export-bar .hint { flex: 1 1 auto; }
+
+/* "Unsaved edits are not in the export yet" — shown while the form is dirty. */
+.stale-note {
+  margin: 6px 0 8px;
+  font-size: 12.5px;
+  color: var(--warn);
+}
+
+/* Env-var export box: monospace, resizable, matches the form's inputs. */
+#settings-form textarea#env-export {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px 10px;
+  font-family: ui-monospace, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  width: 100%;
+  resize: vertical;
+  font-weight: 400;
+}
+#settings-form textarea#env-export:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 /* Sticky save bar at the bottom of the scrolling modal body. */
 .form-actions {
   position: sticky;

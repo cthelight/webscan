@@ -11,7 +11,7 @@
 //! 4. live edits from the UI/API — in memory only; a restart returns to
 //!    whatever layers 1–3 specify.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -430,6 +430,149 @@ fn parse_bool(raw: Option<&str>) -> Option<bool> {
     }
 }
 
+// ---------------------------------------------------------------- env export
+
+/// Config keys that have a dedicated `WEBSCAN_*` env var: (dotted key, env
+/// name). The table order decides the order of the exported lines. Must stay
+/// in sync with [`apply_env_overrides`] — the coverage test fails if a key
+/// is ever missing from one side.
+const ENV_VARS: &[(&str, &str)] = &[
+    ("server.bind", "WEBSCAN_SERVER_BIND"),
+    ("scanner.device", "WEBSCAN_SCANNER_DEVICE"),
+    ("scanner.scan_timeout_secs", "WEBSCAN_SCAN_TIMEOUT_SECS"),
+    ("scanner.probe_timeout_secs", "WEBSCAN_PROBE_TIMEOUT_SECS"),
+    ("scan.resolution", "WEBSCAN_SCAN_RESOLUTION"),
+    ("scan.mode", "WEBSCAN_SCAN_MODE"),
+    ("scan.source", "WEBSCAN_SCAN_SOURCE"),
+    ("scan.format", "WEBSCAN_SCAN_FORMAT"),
+    ("scan.max_pages", "WEBSCAN_SCAN_MAX_PAGES"),
+    ("output.dir", "WEBSCAN_OUTPUT_DIR"),
+    ("output.filename_template", "WEBSCAN_OUTPUT_TEMPLATE"),
+    ("output.keep_pages", "WEBSCAN_OUTPUT_KEEP_PAGES"),
+    ("button.enabled", "WEBSCAN_BUTTON_ENABLED"),
+    ("button.option", "WEBSCAN_BUTTON_OPTION"),
+    ("button.poll_interval_ms", "WEBSCAN_BUTTON_POLL_MS"),
+    ("button.press_delay_ms", "WEBSCAN_BUTTON_PRESS_DELAY_MS"),
+    ("button.debounce_ms", "WEBSCAN_BUTTON_DEBOUNCE_MS"),
+    ("button.require_paper", "WEBSCAN_BUTTON_REQUIRE_PAPER"),
+    ("mock.enabled", "WEBSCAN_MOCK"),
+    ("mock.pages_per_scan", "WEBSCAN_MOCK_PAGES"),
+    ("logging.level", "WEBSCAN_LOG_LEVEL"),
+];
+
+/// Keys without a dedicated env var. When one differs from its default it is
+/// exported as a `WEBSCAN_DEFAULTS` pair instead (same syntax as `--set`).
+const DEFAULTS_ONLY_KEYS: &[&str] = &[
+    "scan.page_width_mm",
+    "scan.page_height_mm",
+    "scan.extra_args",
+    "output.pdf_compression",
+];
+
+/// One `KEY=VALUE` line of an env export.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EnvExportEntry {
+    pub env: String,
+    pub key: String,
+    pub value: String,
+}
+
+/// A copyable snapshot of the current settings as environment variables.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EnvExport {
+    /// Lines for keys that have a dedicated `WEBSCAN_*` variable.
+    pub entries: Vec<EnvExportEntry>,
+    /// `key=value` pairs for the keys without one, joined into a single
+    /// `WEBSCAN_DEFAULTS` variable.
+    pub defaults_pairs: Vec<String>,
+    /// The ready-to-paste block: one `KEY=value` per line.
+    pub script: String,
+}
+
+/// Diff `current` against the built-in defaults and render the differences as
+/// environment variables. Only non-default values are included, so pasting
+/// the result into a compose `environment:` block or `--env-file` reproduces
+/// the current settings on the next start.
+pub fn export_env(current: &Config) -> Result<EnvExport> {
+    let mut live = BTreeMap::new();
+    flatten_leaves(&serde_json::to_value(current)?, "", &mut live);
+    let mut base = BTreeMap::new();
+    flatten_leaves(&serde_json::to_value(Config::default())?, "", &mut base);
+
+    let mut entries = Vec::new();
+    for (key, env) in ENV_VARS {
+        if let (Some(value), Some(default)) = (live.get(*key), base.get(*key)) {
+            if value != default {
+                entries.push(EnvExportEntry {
+                    env: (*env).to_string(),
+                    key: (*key).to_string(),
+                    value: to_override_value(value),
+                });
+            }
+        }
+    }
+
+    let mut defaults_pairs = Vec::new();
+    for key in DEFAULTS_ONLY_KEYS {
+        if let (Some(value), Some(default)) = (live.get(*key), base.get(*key)) {
+            if value != default {
+                defaults_pairs.push(format!("{key}={}", to_override_value(value)));
+            }
+        }
+    }
+
+    let mut lines: Vec<String> = entries.iter().map(|e| format!("{}={}", e.env, e.value)).collect();
+    if !defaults_pairs.is_empty() {
+        lines.push(format!("WEBSCAN_DEFAULTS={}", defaults_pairs.join(";")));
+    }
+    if lines.is_empty() {
+        lines.push("# every setting is at its default — nothing to export".into());
+    }
+
+    Ok(EnvExport {
+        entries,
+        defaults_pairs,
+        script: lines.join("\n"),
+    })
+}
+
+/// Flatten a config JSON tree to dotted leaf paths (`scan.resolution` → 300).
+/// Arrays count as leaves — the schema has no objects below the top two
+/// levels.
+fn flatten_leaves(value: &Value, prefix: &str, out: &mut BTreeMap<String, Value>) {
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                let path = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                flatten_leaves(v, &path, out);
+            }
+        }
+        other => {
+            out.insert(prefix.to_string(), other.clone());
+        }
+    }
+}
+
+/// Render a JSON value the way `--set`/`WEBSCAN_DEFAULTS` wants it: strings
+/// bare, arrays as `[a,b]`, everything else via its JSON form (`true`, `600`,
+/// `215.9`). Round-trips through [`parse_value`]. Arrays deliberately have no
+/// space after the comma: the export is meant for copy-paste into shell
+/// snippets and env files, and a space would break unquoted `$(...)` use.
+fn to_override_value(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Array(items) => {
+            let inner: Vec<String> = items.iter().map(to_override_value).collect();
+            format!("[{}]", inner.join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +661,90 @@ mod tests {
         // …and an unknown key never reaches deserialization.
         let mut unknown = defaults_value();
         assert!(apply_override(&mut unknown, "scan.nope=1", "--set", &mut seen).is_err());
+    }
+
+    #[test]
+    fn export_env_of_defaults_is_empty() {
+        let export = export_env(&Config::default()).unwrap();
+        assert!(export.entries.is_empty());
+        assert!(export.defaults_pairs.is_empty());
+        assert!(export.script.starts_with('#'), "{}", export.script);
+    }
+
+    #[test]
+    fn export_env_lists_only_non_defaults() {
+        let mut cfg = Config::default();
+        cfg.scan.resolution = 600;
+        cfg.scan.source = "ADF Front".into();
+        cfg.scan.max_pages = Some(10);
+        cfg.output.keep_pages = true;
+        cfg.scan.extra_args = vec!["--brightness=5".into()];
+        cfg.scan.page_width_mm = Some(215.9);
+        cfg.output.pdf_compression = "none".into();
+
+        let export = export_env(&cfg).unwrap();
+        let envs: Vec<&str> = export.entries.iter().map(|e| e.env.as_str()).collect();
+        assert_eq!(
+            envs,
+            vec![
+                "WEBSCAN_SCAN_RESOLUTION",
+                "WEBSCAN_SCAN_SOURCE",
+                "WEBSCAN_SCAN_MAX_PAGES",
+                "WEBSCAN_OUTPUT_KEEP_PAGES",
+            ],
+            "table order, non-defaults only (mode stays Color → absent)"
+        );
+        assert_eq!(export.entries[0].value, "600");
+        assert_eq!(export.entries[3].value, "true");
+        assert_eq!(
+            export.defaults_pairs,
+            vec![
+                "scan.page_width_mm=215.9",
+                "scan.extra_args=[--brightness=5]",
+                "output.pdf_compression=none",
+            ],
+            "keys without a dedicated var become WEBSCAN_DEFAULTS pairs, in table order"
+        );
+        assert!(export.script.contains("WEBSCAN_SCAN_RESOLUTION=600"));
+        assert!(export
+            .script
+            .contains("WEBSCAN_DEFAULTS=scan.page_width_mm=215.9;scan.extra_args=[--brightness=5];output.pdf_compression=none"));
+        assert!(!export.script.contains("WEBSCAN_SCAN_MODE"), "default-valued keys are not exported");
+    }
+
+    #[test]
+    fn export_values_round_trip_through_parse_value() {
+        // Whatever export renders must be accepted back by parse_value.
+        for v in [
+            json!("ADF Duplex"),
+            json!(600),
+            json!(true),
+            json!(215.9),
+            json!(["--brightness=5", "--contrast=2"]),
+        ] {
+            let rendered = to_override_value(&v);
+            assert_eq!(parse_value(&rendered), v, "round trip failed for {rendered:?}");
+        }
+    }
+
+    #[test]
+    fn env_mapping_covers_every_config_key() {
+        // Adding a config key without an env mapping (on either side) fails
+        // here instead of silently dropping it from the export.
+        let mut leaves = BTreeMap::new();
+        flatten_leaves(&serde_json::to_value(Config::default()).unwrap(), "", &mut leaves);
+        let mapped: BTreeSet<&str> = ENV_VARS
+            .iter()
+            .map(|(k, _)| *k)
+            .chain(DEFAULTS_ONLY_KEYS.iter().copied())
+            .collect();
+        for key in leaves.keys() {
+            assert!(mapped.contains(key.as_str()), "config key {key:?} has no env mapping");
+        }
+        for key in &mapped {
+            assert!(leaves.contains_key(*key), "mapped key {key:?} is not a config key");
+        }
+        assert_eq!(ENV_VARS.len() + DEFAULTS_ONLY_KEYS.len(), leaves.len());
     }
 
     #[test]

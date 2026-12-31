@@ -437,6 +437,7 @@ function addPickedArg() {
     .filter((p) => !p.startsWith(`--${name}=`)); // one entry per option
   parts.push(`--${name}=${value}`);
   field.value = parts.join(", ");
+  setFormDirty(true); // programmatic value set fires no input event
   flashSettingsMsg(`added --${name}=${value} — Save to apply`, false);
 }
 
@@ -534,6 +535,7 @@ async function saveSettings(ev) {
     msg.textContent = "saved ✓ applies to the next scan";
     msg.className = "msg msg-ok";
     loadSettings(); // refresh the snapshot so sensor chips show new effective values
+    refreshEnvExport(); // …and keep the export box in sync with what was just saved
   } catch (e) {
     msg.textContent = "save failed: " + e.message;
     msg.className = "msg msg-err";
@@ -542,6 +544,61 @@ async function saveSettings(ev) {
     msg.textContent = "";
     msg.className = "msg";
   }, 4000);
+}
+
+/* Fill the export box with the current saved settings rendered as
+   WEBSCAN_* env lines (the server diffs them against the built-in
+   defaults). Refreshed when the modal opens and after every save. */
+async function refreshEnvExport() {
+  const ta = $("#env-export");
+  if (!ta) return;
+  try {
+    const d = await apiFetch("/api/config/env");
+    ta.value = d.script;
+    setFormDirty(false); // the box now mirrors the saved state again
+  } catch (e) {
+    ta.value = "# could not load export: " + e.message;
+  }
+}
+
+/* The export box always reflects *saved* settings. Once the user edits the
+   form it goes stale — flag that visibly, because a silently outdated box
+   reads as "the export doesn't include my changes". Cleared by a successful
+   refresh (modal open / after save). */
+function setFormDirty(dirty) {
+  const note = $("#env-stale");
+  if (note) note.hidden = !dirty;
+}
+
+/* Copy the export block. navigator.clipboard needs a secure context and the
+   LAN-served UI usually isn't one, so fall back to select + execCommand. */
+async function copyEnvExport() {
+  const ta = $("#env-export");
+  const text = ta.value || "";
+  if (!text || text.startsWith("#")) {
+    flashSettingsMsg("nothing to copy — every setting is at its default", true);
+    return;
+  }
+  let ok = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {}
+  }
+  if (!ok) {
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    try {
+      ok = document.execCommand("copy");
+    } catch {}
+  }
+  flashSettingsMsg(
+    ok ? "copied ✓ — paste into your compose file or --env-file"
+       : "copy failed — select the text and copy manually",
+    !ok
+  );
 }
 
 // ---------------------------------------------------------------- actions
@@ -574,6 +631,7 @@ async function resetToDefaults() {
   const note = d.overridden?.length
     ? ` (set by operator: ${d.overridden.join(", ")})`
     : "";
+  setFormDirty(true); // the filled form differs from the saved state until Save
   flashSettingsMsg(`defaults loaded${note} — press Save to apply`, false);
 }
 
@@ -615,7 +673,15 @@ async function simulateButton() {
 $("#btn-scan").addEventListener("click", scanNow);
 $("#btn-simulate").addEventListener("click", simulateButton);
 $("#btn-reset-defaults").addEventListener("click", resetToDefaults);
+$("#btn-copy-env").addEventListener("click", copyEnvExport);
 $("#settings-form").addEventListener("submit", saveSettings);
+// Any user edit (typing, picking, checkbox) makes the env-var export box
+// stale until the next save — flag it. Programmatic fills (loadSettings,
+// resetToDefaults, the picker) don't fire these events; those paths call
+// setFormDirty explicitly.
+for (const evt of ["input", "change"]) {
+  $("#settings-form").addEventListener(evt, () => setFormDirty(true));
+}
 
 // ---------------------------------------------------------------- settings modal
 
@@ -628,6 +694,8 @@ function openSettings(opener) {
   document.body.classList.add("modal-open");
   $("#btn-settings-close").focus();
   populateOptionPicker(); // refresh the extra-args picker from the live device
+  loadSettings(); // form shows the *saved* state; edits from a previous open are discarded (close = cancel)
+  refreshEnvExport(); // …and the env-var export box
 }
 
 function closeSettings() {

@@ -228,6 +228,18 @@
           </label>
         </fieldset>
 
+        <fieldset>
+          <legend>Export as environment variables</legend>
+          <div class="field span-all">
+            <textarea id="env-export" rows="5" readonly spellcheck="false" aria-label="Environment variable export" placeholder="loading…"></textarea>
+            <p id="env-stale" class="stale-note" role="status" hidden>⚠ The box above shows <b>saved</b> settings — your unsaved form edits are not in it yet. Press <b>Save settings</b> to refresh it.</p>
+            <div class="export-bar">
+              <button type="button" class="btn btn-sm" id="btn-copy-env">📋 Copy</button>
+              <small class="hint">Your <b>saved</b> settings as <code>WEBSCAN_*</code> variables — only the ones that differ from the built-in defaults (values still at their default are omitted). Pasting them into a compose <code>environment:</code> block or an <code>--env-file</code> reproduces this setup on the next start; keys without a dedicated variable are collected in one <code>WEBSCAN_DEFAULTS</code> line.</small>
+            </div>
+          </div>
+        </fieldset>
+
         <div class="form-actions">
           <button type="submit" class="btn btn-primary">Save settings</button>
           <button type="button" class="btn" id="btn-reset-defaults" title="Fill the form with the default values — nothing changes until you save">Reset to defaults</button>

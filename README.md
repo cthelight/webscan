@@ -205,6 +205,13 @@ a restart returns to whatever the CLI args and environment specify. The
 startup baseline (built-in defaults plus any `--set` / `WEBSCAN_DEFAULTS` /
 `WEBSCAN_*` overrides) for review before you save.
 
+To make UI tweaks stick across restarts, the settings modal also **exports
+your current settings as `WEBSCAN_*` lines** (**Export as environment
+variables**, same endpoint as `GET /api/config/env`): only the values that
+differ from the built-in defaults are listed, and keys without a dedicated
+variable are collected into a single `WEBSCAN_DEFAULTS` line. Paste them into
+a compose `environment:` block or an `--env-file`.
+
 ## Using a different scanner
 
 1. Make sure its SANE backend is in the container. The image ships the
@@ -233,6 +240,7 @@ startup baseline (built-in defaults plus any `--set` / `WEBSCAN_DEFAULTS` /
 | `DELETE /api/jobs/{id}` | Delete job + PDF |
 | `GET` / `PUT /api/config` | Read / partial-update config (in memory; restart returns to the CLI/env baseline) |
 | `GET /api/config/defaults` | The startup baseline behind **Reset to defaults** |
+| `GET /api/config/env` | Current settings as copyable `WEBSCAN_*` lines (non-defaults only) |
 | `POST /api/simulate-button` | Mock mode only: fire the virtual button |
 
 ## Security

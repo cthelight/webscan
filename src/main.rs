@@ -114,6 +114,7 @@ async fn main() -> Result<()> {
         .route("/api/jobs/{id}/pdf", get(api::get_job_pdf))
         .route("/api/config", get(api::get_config).put(api::update_config))
         .route("/api/config/defaults", get(api::get_config_defaults))
+        .route("/api/config/env", get(api::get_config_env))
         .route("/api/simulate-button", post(api::simulate_button))
         .fallback(web::static_handler)
         .with_state(Arc::clone(&state));
